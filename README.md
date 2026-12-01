@@ -243,7 +243,17 @@ iOS Safari는 ITP 때문에 `signInWithRedirect`로 돌아오면 로그인 세�
 
 ## 검증 (2026-12-01 · v1.1.9)
 
-(검증 결과는 이번 배포 후 이 자리에 채운다)
+- esprima로 `app.js`·`sw.js` 문법 검증 통과(이 환경에 node 없음), `manifest.webmanifest` JSON 유효
+- 로컬 Playwright(iPhone UA 390×844) **77건 전부 통과 · 콘솔·페이지 에러 0건** — `work/couple-budget-test/v119_test.py`
+  - 마이너스 통장(Firestore 실제 데이터, 잔액 71,539,348 · 7건): 사용처 5건이 `내용 · 금액 · 비고`만 보이고 `연 5.44%`·`월 이자`·`상환일`·`376,267` 표시 0건, 헤더는 `사용처 합계 83,000,000원`만
+  - 상환 내역: 제목 `상환 · 사용 내역`, 배지 `상환·상환·사용·상환·사용·사용·상환`(4/3), 금액 부호 `− − + − + + −`, `이자·사용` 문자열 0건, `상환 전 시작 잔액 83,874,776원`, `현재 잔액 71,539,348원`, 마지막 누적 71,539,348, 날짜 오름차순, `그 밖의 반영` 없음
+  - 사용처 폼: 라벨 `내용 / 금액 / 비고 (선택)`, 입력 3칸, 기존 값(주식 투자금1 · 20,000,000 · 즉시 상환 가능) 그대로, 저장 후 `rate` 5.44 · `monthly` 90,667 데이터 보존, 금액·개수·합계 불변
+  - 사용처 추가(6건·84,000,000원 → 삭제로 5건·83,000,000원 원복), 구분 칩 `상환 − / 사용 +`, 상환 1,000,000 추가 시 70,539,348 → 삭제로 71,539,348 원복
+  - 메인 폼 `저장` 후 uses 5건·ledger 7건·baseBalance 유지, 새로고침 후에도 동일, 설정 하단 `SSpay v1.1.9`
+  - 반응형 320·390·430px 가로 넘침 0, 사용처 폼이 시트 안에 들어감
+- 라이브(`https://ink9636-collab.github.io/couple-budget/index.html?v=12`, commit `a17643a`): Pages `built`, `app.js`·`styles.css`·`sw.js`·`index.html`·`manifest.webmanifest` sha1 로컬과 일치, 캐시 `couple-budget-v1.1.9`, **20건 전부 통과 · 콘솔·페이지 에러 0건** — `work/couple-budget-test/v119_live.py` (로그인 없이 같은 데이터를 `localStorage`에 넣어 확인)
+- Firestore `budgets/couple-main`은 **수정하지 않았다**(읽기만): 마이너스 통장 `balance` 71,539,348 · `uses` 5건(`rate` 5.44 · `monthly` 172,267/45,333/45,333/90,667/22,667 보존) · `ledger` 7건 · `baseBalance` 83,874,776 그대로 — 화면에서만 금리·월 이자·상환일이 빠진다. 읽기 확인: `work/couple-budget-live-1201-2119.json`
+- 스크린샷(라이브 390×844): `downloads/SSpay-v119-mtong.png`(사용처 5건·`사용처 합계 83,000,000원`·남은 잔액 71,539,348), `downloads/SSpay-v119-mtong-form.png`(내용·금액·비고 3칸), `downloads/SSpay-v119-mtong-ledger.png`(상환/사용 배지·현재 잔액), `downloads/SSpay-v119-settings.png`(SSpay v1.1.9)
 
 ## 예전 검증 (2026-12-01 · v1.1.8)
 
