@@ -263,9 +263,9 @@ iOS Safari는 ITP 때문에 `signInWithRedirect`로 돌아오면 로그인 세�
   - 빈 달에서는 `주 계좌 · 0건` + `주 계좌 잔액을 움직인 수입·지출 내역이 아직 없어요`, `mainAssetId: ""`(연동 끔)이면 옛 문구로 복귀, 저축 대상이 주 계좌 자신이면 그 줄을 빼 8건
   - 다른 자산은 그대로: 청년도약계좌(소영) `1건 · +700,000원`, 주식 `0건`, 마이너스 통장 `이 대출에 연결한 고정비·변동비 내역이 아직 없어요` · 상환·사용 내역 8건 그대로
   - 시트를 열람만 해도 `localStorage` 자산 데이터 불변, 설정 하단 `SSpay v1.1.11`, 320·390·430px 가로 넘침 0·글자 잘림 0
-- 라이브(`https://ink9636-collab.github.io/couple-budget/index.html?v=14`): Pages `built`, `app.js`·`styles.css`·`sw.js`·`index.html`·`manifest.webmanifest` sha1 로컬과 일치, 캐시 `couple-budget-v1.1.11`, **전부 통과 · 콘솔·페이지 에러 0건** — `work/couple-budget-test/v1111_live.py` (로그인 없이 같은 데이터를 `localStorage`에 넣어 확인)
+- 라이브(`https://ink9636-collab.github.io/couple-budget/index.html?v=14`): Pages `built`, `app.js`·`styles.css`·`sw.js`·`index.html`·`manifest.webmanifest` sha1 로컬과 일치, 캐시 `couple-budget-v1.1.11`, **31건 전부 통과 · 콘솔·페이지 에러 0건** — `work/couple-budget-test/v1111_live.py` (로그인 없이 같은 데이터를 `localStorage`에 넣어 확인)
 - Firestore `budgets/couple-main`은 **읽기만 했다**(앱에서도 저장하지 않음): 잔액·수입 3건·고정비 6건·저축 1건 그대로
-- 스크린샷(라이브 390×844): `downloads/SSpay-v1111-marriage-linked.png`(결혼통장 `연결된 월별 내역` 9건)
+- 스크린샷(라이브 390×844): `downloads/SSpay-v1111-marriage-linked.png`(결혼통장 `연결된 월별 내역` 9건 — 수입 2 · 고정비 6 · 저축 1), `downloads/SSpay-v1111-settings.png`(SSpay v1.1.11)
 
 ## 예전 검증 (2026-12-01 · v1.1.10)
 
