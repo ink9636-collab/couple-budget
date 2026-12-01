@@ -1,6 +1,8 @@
 /* ==========================================================================
-   SSpay v1.0.1
+   SSpay v1.1.0
    부부 공유 월간 현금흐름·자산 관리 가계부
+   - 생활비는 고정비(기본 생활비)에 포함, 넘긴 만큼만 변동비(생활비 추가)에 기록
+   - 탭: 홈 · 수입·고정 · 변동·자산 · 분석
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
    ========================================================================== */
@@ -66,15 +68,16 @@
   };
 
   /* ── 라벨 ─────────────────────────────────────────────────────────────── */
-  var OWNER = { me: '성원', wife: '아내', joint: '공동' };
-  var OWNER_OPTS = [{ v: 'me', l: '성원' }, { v: 'wife', l: '아내' }, { v: 'joint', l: '공동' }];
+  var OWNER = { me: '성원', wife: '소영', joint: '공동' };
+  var OWNER_OPTS = [{ v: 'me', l: '성원' }, { v: 'wife', l: '소영' }, { v: 'joint', l: '공동' }];
   var CATS = {
     income: { salary: '급여', extra: '부수입', etc: '기타' },
-    fixed: { housing: '주거', util: '관리비', telecom: '통신', sub: '구독', insurance: '보험', loan: '대출 상환', etc: '기타' },
+    fixed: { living: '생활비', housing: '주거', util: '관리비', telecom: '통신', sub: '구독', insurance: '보험', loan: '대출 상환', etc: '기타' },
+    /* v1.1.0에서 생활비 탭은 없어졌지만, 예전 기록 라벨을 읽기 위해 남겨 둔다. */
     living: { food: '식비', util: '관리비', medical: '병원비', transit: '교통', supply: '생활용품', etc: '기타' },
-    variable: { event: '경조사', family: '생신·명절', gift: '선물', travel: '여행', etc: '기타' },
+    variable: { living: '생활비 추가', event: '경조사', family: '생신·명절', gift: '선물', travel: '여행', etc: '기타' },
     saving: { save: '적금', housing: '청약', invest: '주식·ETF', pension: '연금', etc: '기타' },
-    asset: { deposit: '예금', housing: '청약', invest: '투자', etc: '기타' }
+    asset: { deposit: '예금', housing: '청약', invest: '투자', pension: '연금', etc: '기타' }
   };
   function catLabel(kind, v) { return (CATS[kind] && CATS[kind][v]) || '기타'; }
   function optsOf(kind) { return Object.keys(CATS[kind]).map(function (k) { return { v: k, l: CATS[kind][k] }; }); }
@@ -82,7 +85,8 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.0.1';
+  var APP_VERSION = '1.1.0';
+  var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   var ui = { tab: 'home', month: todayKey(), form: null };
 
@@ -112,16 +116,22 @@
     s.months = (s.months && typeof s.months === 'object') ? s.months : {};
     Object.keys(s.months).forEach(function (k) {
       var m = s.months[k] || {};
+      var fixed = arr(m.fixed).map(normItem);
+      // v1.1.0: 생활비 탭이 없어져도 예전 기록이 사라지지 않도록 고정비(생활비)로 옮긴다.
+      arr(m.living).map(normItem).forEach(function (x) {
+        fixed.push(Object.assign({}, x, { cat: 'living', paid: true }));
+      });
       s.months[k] = {
         budget: Number(m.budget) || 0,
         memo: typeof m.memo === 'string' ? m.memo : '',
         incomes: arr(m.incomes).map(normItem),
-        fixed: arr(m.fixed).map(normItem),
-        living: arr(m.living).map(normItem),
+        fixed: fixed,
+        living: [],
         variable: arr(m.variable).map(normItem),
         savings: arr(m.savings).map(normItem)
       };
     });
+    s.v = 2;
     return s;
   }
 
@@ -162,108 +172,91 @@
   }
 
   /* ── 예시 데이터 ──────────────────────────────────────────────────────── */
+  /* 최근 4개월치(이번 달 포함)를 넣어 분석 탭의 추이 차트가 바로 보이게 한다. */
   function seedState() {
-    var now = Date.now();
     var cur = todayKey();
-    var prevDate = new Date(); prevDate.setDate(1); prevDate.setMonth(prevDate.getMonth() - 1);
-    var prev = monthKey(prevDate);
-    function ts(daysAgo, hour) {
-      var d = new Date(now - daysAgo * 86400000);
-      if (hour != null) d.setHours(hour, 20, 0, 0);
-      return d.getTime();
+    var today = new Date().getDate();
+
+    function mk(key, day, hour) {
+      var p = key.split('-');
+      var last = new Date(Number(p[0]), Number(p[1]), 0).getDate();
+      var d = key === cur ? Math.max(1, Math.min(today, day)) : Math.min(day, last);
+      return new Date(Number(p[0]), Number(p[1]) - 1, d, hour == null ? 10 : hour, 0, 0, 0).getTime();
     }
 
-    var month = {
-      budget: 1200000,
-      memo: '치과 치료 32만 원이 예정에 없었어요',
-      incomes: [
-        { id: uid(), name: '성원 월급', amount: 4820000, owner: 'me', kind: 'salary', createdAt: ts(6, 9) },
-        { id: uid(), name: '아내 월급', amount: 3140000, owner: 'wife', kind: 'salary', createdAt: ts(6, 9) },
-        { id: uid(), name: '부수입', amount: 180000, owner: 'me', kind: 'extra', createdAt: ts(3, 20) }
-      ],
-      fixed: [
-        { id: uid(), name: '월세', amount: 900000, cat: 'housing', owner: 'joint', paid: true, createdAt: ts(6, 10) },
-        { id: uid(), name: '통신비', amount: 132000, cat: 'telecom', owner: 'joint', paid: true, createdAt: ts(6, 10) },
-        { id: uid(), name: '넷플릭스 · 유튜브', amount: 21500, cat: 'sub', owner: 'joint', paid: true, createdAt: ts(6, 10) },
-        { id: uid(), name: '실손보험', amount: 214000, cat: 'insurance', owner: 'me', paid: false, createdAt: ts(6, 10) },
-        { id: uid(), name: '신용대출 상환', amount: 617000, cat: 'loan', owner: 'me', paid: true, createdAt: ts(6, 10) },
-        { id: uid(), name: '자동차 할부', amount: 285000, cat: 'loan', owner: 'wife', paid: false, createdAt: ts(6, 10) }
-      ],
-      living: [
-        { id: uid(), name: '이마트 장보기', amount: 214600, cat: 'food', owner: 'wife', note: '', createdAt: ts(0, 19) },
-        { id: uid(), name: '점심 식대', amount: 186000, cat: 'food', owner: 'me', note: '', createdAt: ts(2, 12) },
-        { id: uid(), name: '쿠팡프레시', amount: 68300, cat: 'food', owner: 'wife', note: '', createdAt: ts(1, 20) },
-        { id: uid(), name: '카페', amount: 42800, cat: 'food', owner: 'me', note: '', createdAt: ts(1, 15) },
-        { id: uid(), name: '11월 관리비', amount: 190000, cat: 'util', owner: 'joint', note: '', createdAt: ts(4, 11) },
-        { id: uid(), name: '치과 치료', amount: 320000, cat: 'medical', owner: 'me', note: '예정에 없던 지출', createdAt: ts(3, 16) },
-        { id: uid(), name: '주유', amount: 68400, cat: 'transit', owner: 'me', note: '', createdAt: ts(2, 8) },
-        { id: uid(), name: '지하철 충전', amount: 60000, cat: 'transit', owner: 'wife', note: '', createdAt: ts(5, 8) },
-        { id: uid(), name: '다이소 생활용품', amount: 86300, cat: 'supply', owner: 'wife', note: '', createdAt: ts(2, 18) },
-        { id: uid(), name: '세탁소', amount: 49500, cat: 'etc', owner: 'joint', note: '', createdAt: ts(4, 17) }
-      ],
-      variable: [
-        { id: uid(), name: '부모님 생신', amount: 300000, cat: 'family', createdAt: ts(8, 12) },
-        { id: uid(), name: '친구 결혼식 축의금', amount: 200000, cat: 'event', createdAt: ts(7, 13) },
-        { id: uid(), name: '명절 선물', amount: 180000, cat: 'gift', createdAt: ts(9, 11) }
-      ],
-      savings: [
-        { id: uid(), name: '주택청약', amount: 200000, kind: 'housing', owner: 'joint', createdAt: ts(6, 9) },
-        { id: uid(), name: '적금', amount: 500000, kind: 'save', owner: 'me', createdAt: ts(6, 9) },
-        { id: uid(), name: 'ETF 자동매수', amount: 300000, kind: 'invest', owner: 'me', createdAt: ts(6, 9) }
-      ]
-    };
-
-    var prevMonth = {
-      budget: 1200000,
-      memo: '',
-      incomes: [
-        { id: uid(), name: '성원 월급', amount: 4700000, owner: 'me', kind: 'salary', createdAt: ts(36, 9) },
-        { id: uid(), name: '아내 월급', amount: 3010000, owner: 'wife', kind: 'salary', createdAt: ts(36, 9) }
-      ],
-      fixed: [
-        { id: uid(), name: '월세', amount: 900000, cat: 'housing', owner: 'joint', paid: true, createdAt: ts(36, 10) },
-        { id: uid(), name: '통신비', amount: 132000, cat: 'telecom', owner: 'joint', paid: true, createdAt: ts(36, 10) },
-        { id: uid(), name: '넷플릭스 · 유튜브', amount: 21500, cat: 'sub', owner: 'joint', paid: true, createdAt: ts(36, 10) },
-        { id: uid(), name: '실손보험', amount: 214000, cat: 'insurance', owner: 'me', paid: true, createdAt: ts(36, 10) },
-        { id: uid(), name: '신용대출 상환', amount: 617000, cat: 'loan', owner: 'me', paid: true, createdAt: ts(36, 10) },
-        { id: uid(), name: '자동차 할부', amount: 285000, cat: 'loan', owner: 'wife', paid: true, createdAt: ts(36, 10) }
-      ],
-      living: [
-        { id: uid(), name: '이마트 장보기', amount: 198000, cat: 'food', owner: 'wife', note: '', createdAt: ts(31, 19) },
-        { id: uid(), name: '점심 식대', amount: 172000, cat: 'food', owner: 'me', note: '', createdAt: ts(33, 12) },
-        { id: uid(), name: '배달 음식', amount: 58000, cat: 'food', owner: 'joint', note: '', createdAt: ts(30, 21) },
-        { id: uid(), name: '10월 관리비', amount: 185000, cat: 'util', owner: 'joint', note: '', createdAt: ts(34, 11) },
-        { id: uid(), name: '병원비', amount: 90000, cat: 'medical', owner: 'me', note: '', createdAt: ts(32, 15) },
-        { id: uid(), name: '주유', amount: 72000, cat: 'transit', owner: 'me', note: '', createdAt: ts(31, 8) },
-        { id: uid(), name: '생활용품', amount: 54000, cat: 'supply', owner: 'wife', note: '', createdAt: ts(33, 18) }
-      ],
-      variable: [
-        { id: uid(), name: '친구 결혼식 축의금', amount: 200000, cat: 'event', createdAt: ts(40, 13) }
-      ],
-      savings: [
-        { id: uid(), name: '주택청약', amount: 200000, kind: 'housing', owner: 'joint', createdAt: ts(36, 9) },
-        { id: uid(), name: '적금', amount: 500000, kind: 'save', owner: 'me', createdAt: ts(36, 9) },
-        { id: uid(), name: 'ETF 자동매수', amount: 300000, kind: 'invest', owner: 'me', createdAt: ts(36, 9) }
-      ]
-    };
+    function buildMonth(key, o) {
+      var past = key !== cur;
+      function paid(v) { return past ? true : !!v; }
+      function t(day, hour) { return mk(key, day, hour); }
+      var m = {
+        budget: 0,
+        memo: '',
+        incomes: [
+          { id: uid(), name: '성원 월급', amount: o.me, owner: 'me', kind: 'salary', createdAt: t(1, 9) },
+          { id: uid(), name: '소영 월급', amount: o.wife, owner: 'wife', kind: 'salary', createdAt: t(1, 9) }
+        ],
+        fixed: [
+          { id: uid(), name: '월세', amount: 900000, cat: 'housing', owner: 'joint', paid: paid(true), createdAt: t(1, 10) },
+          { id: uid(), name: '기본 생활비', amount: o.living, cat: 'living', owner: 'joint', paid: paid(false), createdAt: t(1, 10) },
+          { id: uid(), name: '통신비', amount: 132000, cat: 'telecom', owner: 'joint', paid: paid(true), createdAt: t(2, 10) },
+          { id: uid(), name: '넷플릭스 · 유튜브', amount: 21500, cat: 'sub', owner: 'joint', paid: paid(true), createdAt: t(2, 10) },
+          { id: uid(), name: '실손보험', amount: 214000, cat: 'insurance', owner: 'me', paid: paid(false), createdAt: t(2, 10) },
+          { id: uid(), name: '신용대출 상환', amount: 617000, cat: 'loan', owner: 'me', paid: paid(true), createdAt: t(3, 10) },
+          { id: uid(), name: '자동차 할부', amount: 285000, cat: 'loan', owner: 'wife', paid: paid(false), createdAt: t(3, 10) }
+        ],
+        living: [],
+        variable: (o.variable || []).map(function (v) {
+          return { id: uid(), name: v[0], amount: v[1], cat: v[2], createdAt: t(v[3] || 8, v[4] || 13) };
+        }),
+        savings: [
+          { id: uid(), name: '주택청약', amount: 200000, kind: 'housing', owner: 'joint', createdAt: t(1, 9) },
+          { id: uid(), name: '적금', amount: 500000, kind: 'save', owner: 'me', createdAt: t(1, 9) },
+          { id: uid(), name: 'ETF 자동매수', amount: 300000, kind: 'invest', owner: 'me', createdAt: t(1, 9) }
+        ]
+      };
+      if (o.extra) {
+        m.incomes.push({ id: uid(), name: '부수입', amount: o.extra, owner: 'me', kind: 'extra', createdAt: t(5, 20) });
+      }
+      return m;
+    }
 
     var months = {};
-    months[prev] = prevMonth;
-    months[cur] = month;
+    months[shiftMonth(cur, -3)] = buildMonth(shiftMonth(cur, -3), {
+      me: 4650000, wife: 2980000, living: 1080000,
+      variable: [['부모님 용돈', 150000, 'family', 12]]
+    });
+    months[shiftMonth(cur, -2)] = buildMonth(shiftMonth(cur, -2), {
+      me: 4700000, wife: 3010000, living: 1100000,
+      variable: [['명절 선물', 180000, 'gift', 9], ['치과 치료', 250000, 'living', 17]]
+    });
+    months[shiftMonth(cur, -1)] = buildMonth(shiftMonth(cur, -1), {
+      me: 4700000, wife: 3010000, living: 1150000,
+      variable: [['친구 결혼식 축의금', 200000, 'event', 11], ['외식·배달', 120000, 'living', 19]]
+    });
+    months[cur] = buildMonth(cur, {
+      me: 4820000, wife: 3140000, living: 1200000, extra: 180000,
+      variable: [
+        ['부모님 생신', 300000, 'family', 3],
+        ['친구 결혼식 축의금', 200000, 'event', 5],
+        ['외식·배달', 180000, 'living', 6],
+        ['생활용품 추가', 68000, 'living', 8]
+      ]
+    });
 
     return normalize({
-      v: 1,
+      v: 2,
       meta: { updatedAt: 0, sample: true },
       months: months,
       net: {
         debts: [
-          { id: uid(), name: '신용대출', balance: 18400000, monthly: 617000, rate: 5.4 },
-          { id: uid(), name: '자동차 할부', balance: 6800000, monthly: 285000, rate: 3.9 }
+          { id: uid(), name: '신용대출', balance: 18400000, monthly: 617000, rate: '5.4' },
+          { id: uid(), name: '자동차 할부', balance: 6800000, monthly: 285000, rate: '3.9' }
         ],
         assets: [
           { id: uid(), name: '예금', amount: 14500000, kind: 'deposit' },
           { id: uid(), name: '청약저축', amount: 4800000, kind: 'housing' },
-          { id: uid(), name: '주식 · ETF', amount: 7600000, kind: 'invest' }
+          { id: uid(), name: '주식 · ETF', amount: 7600000, kind: 'invest' },
+          { id: uid(), name: '연금저축', amount: 3200000, kind: 'pension' }
         ]
       }
     });
@@ -277,21 +270,21 @@
 
   /* ── 계산 ─────────────────────────────────────────────────────────────── */
   function calc(m) {
+    m = m || emptyMonth();
     var income = sumBy(m.incomes, 'amount');
     var fixed = sumBy(m.fixed, 'amount');
     var fixedPaid = m.fixed.reduce(function (s, x) { return s + (x.paid ? x.amount : 0); }, 0);
-    var living = sumBy(m.living, 'amount');
     var variable = sumBy(m.variable, 'amount');
     var saving = sumBy(m.savings, 'amount');
-    var spend = fixed + living + variable + saving;
-    var budget = Number(m.budget) || 0;
+    var livingExtra = m.variable.reduce(function (s, x) { return s + (x.cat === 'living' ? x.amount : 0); }, 0);
+    var spend = fixed + variable;
+    var outflow = spend + saving;
     return {
-      income: income, fixed: fixed, fixedPaid: fixedPaid, living: living,
-      variable: variable, saving: saving, spend: spend,
-      left: income - spend, budget: budget,
-      over: Math.max(0, living - budget), under: Math.max(0, budget - living),
+      income: income, fixed: fixed, fixedPaid: fixedPaid,
+      variable: variable, saving: saving, livingExtra: livingExtra,
+      spend: spend, outflow: outflow, left: income - outflow,
       saveRate: income > 0 ? (saving / income) * 100 : 0,
-      budgetRate: budget > 0 ? (living / budget) * 100 : 0
+      spendRate: income > 0 ? (spend / income) * 100 : 0
     };
   }
 
@@ -302,20 +295,10 @@
     return { assets: assets, debts: debts, monthly: monthly, net: assets - debts, debtCount: state.net.debts.length };
   }
 
-  function monthEntries(m) {
-    var out = [];
-    m.incomes.forEach(function (x) { out.push(Object.assign({}, x, { _k: 'income' })); });
-    m.fixed.forEach(function (x) { out.push(Object.assign({}, x, { _k: 'fixed' })); });
-    m.living.forEach(function (x) { out.push(Object.assign({}, x, { _k: 'living' })); });
-    m.variable.forEach(function (x) { out.push(Object.assign({}, x, { _k: 'variable' })); });
-    m.savings.forEach(function (x) { out.push(Object.assign({}, x, { _k: 'saving' })); });
-    out.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-    return out;
-  }
-
-  function daysLeft() {
-    if (ui.month !== todayKey()) return 0;
-    return daysInMonth(ui.month) - new Date().getDate() + 1;
+  function monthSummary(key) {
+    var m = state.months[key];
+    var c = calc(m || emptyMonth());
+    return { key: key, calc: c, filled: !!(c.income || c.fixed || c.variable || c.saving) };
   }
 
   /* ── 공통 조각 ────────────────────────────────────────────────────────── */
@@ -331,28 +314,11 @@
   }
   function rowIcon(name) { return '<span class="ico">' + ICON[name] + '</span>'; }
 
-  var ENTRY_ICON = { income: 'in', fixed: 'card', living: 'cart', variable: 'ticket', saving: 'bank' };
-  var ENTRY_CAT = { income: 'income', fixed: 'fixed', living: 'living', variable: 'variable', saving: 'saving' };
-
-  function entryRow(e) {
-    var isIncome = e._k === 'income';
-    var isSaving = e._k === 'saving';
-    var amt = isIncome ? '+' + num(e.amount) : (isSaving ? num(e.amount) : '−' + num(e.amount));
-    var cls = isIncome ? 'pos' : (isSaving ? '' : 'neg');
-    var sub = catTag(ENTRY_CAT[e._k], e.cat || e.kind) +
-      (e._k === 'fixed' ? ownerTag(e.owner, e.paid) : ownerTag(e.owner, false));
-    return '<button class="row" data-act="edit" data-kind="' + e._k + '" data-id="' + e.id + '">' +
-      rowIcon(ENTRY_ICON[e._k]) +
-      '<span class="tx"><span class="t">' + esc(e.name) + '</span><span class="s">' + sub + '</span></span>' +
-      '<span class="amt ' + cls + '">' + amt + '</span>' +
-      '</button>';
-  }
-
   /* ── 뷰: 홈 ───────────────────────────────────────────────────────────── */
   function heroHTML(c) {
     var neg = c.left < 0;
     var sub = neg
-      ? '지출이 수입보다 ' + won(-c.left) + ' 많아요'
+      ? '쓰고 모은 돈이 수입보다 ' + won(-c.left) + ' 많아요'
       : (c.income > 0 ? '수입의 ' + pctText(c.left, c.income) + '가 남았어요' : '이번 달 수입을 넣어 주세요');
     return '<section class="hero">' +
       '<div class="hero-k">' + monthLabel(ui.month) + ' 남은 돈</div>' +
@@ -360,7 +326,7 @@
       '<div class="hero-sub">' + sub + '</div>' +
       '<div class="hero-row">' +
         '<div class="c"><div class="k">수입</div><div class="v">' + num(c.income) + '</div></div>' +
-        '<div class="c"><div class="k">지출</div><div class="v">' + num(c.spend - c.saving) + '</div></div>' +
+        '<div class="c"><div class="k">지출</div><div class="v">' + num(c.spend) + '</div></div>' +
         '<div class="c"><div class="k">저축률</div><div class="v lime">' + (c.income > 0 ? c.saveRate.toFixed(1) : '0') + '%</div></div>' +
       '</div>' +
     '</section>';
@@ -369,48 +335,36 @@
   function axesHTML(c) {
     var base = c.income > 0 ? c.income : 1;
     var list = [
-      { n: '수입', v: c.income, col: '#0F1729', w: c.income > 0 ? 100 : 0 },
-      { n: '고정비', v: c.fixed, col: '#94A3B8', w: ratio(c.fixed, base) },
-      { n: '생활비', v: c.living, col: '#8FE860', w: ratio(c.living, base) },
-      { n: '변동비', v: c.variable, col: '#F2B26B', w: ratio(c.variable, base) },
-      { n: '저축·투자', v: c.saving, col: '#6E8FE8', w: ratio(c.saving, base) }
+      { n: '수입', v: c.income, col: AXIS_COL.income, w: c.income > 0 ? 100 : 0, note: '' },
+      { n: '고정비', v: c.fixed, col: AXIS_COL.fixed, w: ratio(c.fixed, base), note: '생활비 포함' },
+      { n: '변동비', v: c.variable, col: AXIS_COL.variable, w: ratio(c.variable, base), note: '' },
+      { n: '저축·투자', v: c.saving, col: AXIS_COL.saving, w: ratio(c.saving, base), note: '' }
     ];
     var rows = list.map(function (a) {
       return '<div class="axis">' +
-        '<div class="axis-top"><span class="axis-name"><i class="dot" style="background:' + a.col + '"></i>' + a.n + '</span>' +
+        '<div class="axis-top"><span class="axis-name"><i class="dot" style="background:' + a.col + '"></i>' + a.n +
+          (a.note ? '<em class="axis-note">' + a.note + '</em>' : '') + '</span>' +
         '<span class="axis-val">' + num(a.v) + '<em>' + Math.round(a.w) + '%</em></span></div>' +
         '<div class="bar"><i style="width:' + Math.max(a.w, a.v > 0 ? 2 : 0) + '%;background:' + a.col + '"></i></div>' +
       '</div>';
     }).join('');
     return '<section class="sec"><div class="card">' +
-      '<div class="chead"><div><h2>5대 축</h2><p class="sub">수입 대비 비중</p></div><span class="side">수입 ' + won(c.income) + '</span></div>' +
+      '<div class="chead"><div><h2>4대 축</h2><p class="sub">수입 대비 비중 · 남은 돈 = 수입 − 고정비 − 변동비 − 저축</p></div></div>' +
       rows + '</div></section>';
   }
 
-  function budgetCardHTML(m, c, compact, withMemo) {
-    var over = c.budget > 0 && c.living > c.budget;
-    var rate = c.budget > 0 ? c.budgetRate : 0;
-    var dLeft = daysLeft();
-    var daily = (dLeft > 0 && c.budget > 0 && !over) ? Math.floor(c.under / dLeft) : 0;
-    var stat;
-    if (!c.budget) stat = '<span>예산을 정하면 남은 금액을 알려드려요</span><span class="pct">예산 없음</span>';
-    else if (over) stat = '<span class="warn">+' + won(c.over) + ' 초과</span><span class="pct">' + Math.round(rate) + '%</span>';
-    else stat = '<span>남은 ' + won(c.under) + (daily ? ' · 하루 ' + won(daily) : '') + '</span><span class="pct">' + Math.round(rate) + '%</span>';
-
-    var memo;
-    if (m.memo) memo = '<div class="memo" data-act="memo"><span class="mk">' + (over ? '초과 사유' : '이번 달 메모') + '</span>' + esc(m.memo) + '</div>';
-    else if (over) memo = '<div class="memo empty" data-act="memo"><span class="mk">초과 사유</span>무엇 때문에 넘었는지 한 줄 남겨 보세요</div>';
-
+  function variableCardHTML(m, c) {
+    var rows = m.variable.slice(0, 6);
+    var more = m.variable.length - rows.length;
     return '<section class="sec"><div class="card">' +
-      '<div class="chead"><div><h2>' + (compact ? '생활비 예산' : '생활비') + '</h2>' +
-        '<p class="sub">' + (!c.budget ? '이번 달 예산을 정해 주세요' : over ? '예산을 넘었어요' : '예산 안에서 쓰고 있어요') + '</p></div>' +
-        '<div class="hlinks">' + (withMemo ? '<button class="link quiet" data-act="memo">메모</button>' : '') +
-        '<button class="link" data-act="budget">예산 수정</button></div></div>' +
-      '<div class="bignum"><b class="' + (over ? 'over' : '') + '">' + num(c.living) + '</b><span>원 / ' + (c.budget ? num(c.budget) + '원' : '예산 미정') + '</span></div>' +
-      (c.budget ? '<div class="gauge ' + (over ? 'over' : '') + '"><i style="width:' + Math.min(100, rate) + '%"></i></div>' : '') +
-      '<div class="gstat">' + stat + '</div>' +
-      memo +
-    '</div></section>';
+      '<div class="chead"><div><h2>이번 달 변동비</h2><p class="sub">' +
+        (m.variable.length ? m.variable.length + '건 · ' + won(c.variable) : '생활비를 넘긴 만큼만 여기에 적어요') +
+        '</p></div>' +
+        '<button class="link" data-act="tab" data-tab="assets">전체</button></div>' +
+      (m.variable.length
+        ? rows.map(variableRow).join('') + (more > 0 ? '<div class="morenote">외 ' + more + '건 더 있어요</div>' : '')
+        : emptyBox('이번 달 변동비가 없어요', '경조사·생활비 추가가 생기면 적어 두세요')) +
+      '</div></section>';
   }
 
   function netCardHTML(net) {
@@ -428,12 +382,12 @@
   function startCardHTML() {
     return '<section class="sec"><div class="card startcard">' +
       '<h2>이번 달을 채워 볼까요?</h2>' +
-      '<p class="sub">수입과 예산을 먼저 넣으면 남은 돈과 저축률을 계산해 드려요.</p>' +
+      '<p class="sub">수입과 고정비를 넣으면 남은 돈과 저축률을 계산해 드려요.</p>' +
       '<div class="quick">' +
         '<button class="btn primary" data-act="add" data-kind="income">' + ICON.in + '수입 추가</button>' +
-        '<button class="btn ghost" data-act="budget">' + ICON.bag + '생활비 예산</button>' +
+        '<button class="btn ghost" data-act="add" data-kind="fixed">' + ICON.card + '고정비 추가</button>' +
       '</div>' +
-      '<p class="hint">고정비·생활비·저축은 각 탭에서 하나씩 추가하면 돼요.</p>' +
+      '<p class="hint">기본 생활비도 고정비에 넣어요. 넘긴 만큼만 변동비에 적으면 돼요.</p>' +
     '</div></section>';
   }
 
@@ -441,18 +395,14 @@
     var m = state.months[ui.month];
     var c = calc(m);
     var net = netTotals();
-    var recent = monthEntries(m).slice(0, 6);
-    var blank = !c.income && !c.fixed && !c.living && !c.variable && !c.saving &&
+    var blank = !c.income && !c.fixed && !c.variable && !c.saving &&
       !state.net.debts.length && !state.net.assets.length;
     if (blank) return (state.meta.sample ? demoBanner() : '') + heroHTML(c) + startCardHTML();
     return (state.meta.sample ? demoBanner() : '') +
       heroHTML(c) +
       axesHTML(c) +
-      budgetCardHTML(m, c, true) +
-      netCardHTML(net) +
-      '<section class="sec"><div class="sech"><div><h2>최근 내역</h2><p class="sub">최근 ' + recent.length + '건</p></div></div>' +
-        '<div class="card">' + (recent.length ? recent.map(entryRow).join('') : emptyBox('아직 내역이 없어요', '수입·고정비·생활비를 추가해 보세요')) + '</div>' +
-      '</section>';
+      variableCardHTML(m, c) +
+      netCardHTML(net);
   }
 
   function demoBanner() {
@@ -496,57 +446,18 @@
         '<button class="plus" data-act="add" data-kind="fixed" aria-label="고정비 추가">' + ICON.plus + '</button></div>' +
       '<div class="card">' +
         (m.fixed.length ? '<div class="prog"><div class="bar"><i style="width:' + paidPct + '%"></i></div><span class="lbl">' + paidPct + '%</span></div>' : '') +
-        (m.fixed.length ? m.fixed.map(fixedRow).join('') : emptyBox('고정비가 비어 있어요', '월세·통신·보험을 추가해 두세요')) +
+        (m.fixed.length ? m.fixed.map(fixedRow).join('') : emptyBox('고정비가 비어 있어요', '월세·통신·기본 생활비를 넣어 두세요')) +
         (m.fixed.length ? '<div class="totalrow"><span>남은 납부</span><b>' + won(rest) + '</b></div>' : '') +
       '</div>' +
+      '<p class="note">기본 생활비도 여기 고정비로 넣어 두세요. 넘긴 만큼만 <b>변동·자산</b> 탭에 <b>생활비 추가</b>로 적습니다.</p>' +
       '<button class="btn ghost block" data-act="copyFixed" style="margin-top:10px">' + ICON.copy + '전월 고정비 불러오기</button>' +
     '</section>';
-  }
-
-  /* ── 뷰: 생활비 ───────────────────────────────────────────────────────── */
-  function livingRow(x) {
-    return '<button class="row" data-act="edit" data-kind="living" data-id="' + x.id + '">' +
-      rowIcon('cart') +
-      '<span class="tx"><span class="t">' + esc(x.name) + '</span><span class="s">' +
-        catTag('living', x.cat) + ownerTag(x.owner, false) + '</span></span>' +
-      '<span class="amt neg">−' + num(x.amount) + '</span>' +
-    '</button>';
-  }
-
-  function catBreakdown(m, c) {
-    var groups = {};
-    m.living.forEach(function (x) {
-      var k = x.cat || 'etc';
-      groups[k] = groups[k] || { k: k, v: 0, n: 0 };
-      groups[k].v += x.amount; groups[k].n++;
-    });
-    var list = Object.keys(groups).map(function (k) { return groups[k]; }).sort(function (a, b) { return b.v - a.v; });
-    if (!list.length) return emptyBox('분류별 지출이 아직 없어요', '지출을 추가하면 분류별로 보여드려요');
-    return list.map(function (g) {
-      return '<div class="cat">' +
-        '<div class="cat-top"><span class="n">' + catLabel('living', g.k) + '</span>' +
-          '<span class="v">' + num(g.v) + '원<em>' + (c.living > 0 ? Math.round(ratio(g.v, c.living)) : 0) + '%</em></span></div>' +
-        '<div class="bar"><i style="width:' + Math.max(2, ratio(g.v, c.living)) + '%"></i></div>' +
-      '</div>';
-    }).join('');
-  }
-
-  function viewLiving() {
-    var m = state.months[ui.month];
-    var c = calc(m);
-    return budgetCardHTML(m, c, true, true) +
-      '<section class="sec"><div class="sech"><div><h2>분류별</h2><p class="sub">식비·관리비·병원비·교통·생활용품</p></div></div>' +
-        '<div class="card">' + catBreakdown(m, c) + '</div></section>' +
-      '<section class="sec"><div class="sech"><div><h2>지출 내역</h2><p class="sub">' + m.living.length + '건 · ' + won(c.living) + '</p></div></div>' +
-        '<div class="card">' + (m.living.length ? m.living.map(livingRow).join('') : emptyBox('지출이 아직 없어요', '아래 버튼으로 바로 추가할 수 있어요')) + '</div>' +
-        '<div class="sticky-cta"><button class="btn primary block" data-act="add" data-kind="living">' + ICON.plus + '생활비 지출 추가</button></div>' +
-      '</section>';
   }
 
   /* ── 뷰: 변동·자산 ────────────────────────────────────────────────────── */
   function variableRow(x) {
     return '<button class="row" data-act="edit" data-kind="variable" data-id="' + x.id + '">' +
-      rowIcon('ticket') +
+      rowIcon('bag') +
       '<span class="tx"><span class="t">' + esc(x.name) + '</span><span class="s">' + catTag('variable', x.cat) + '</span></span>' +
       '<span class="amt neg">−' + num(x.amount) + '</span>' +
     '</button>';
@@ -581,10 +492,12 @@
     var m = state.months[ui.month];
     var c = calc(m);
     var net = netTotals();
+    var extra = c.livingExtra;
     return '<section class="sec">' +
-      '<div class="sech"><div><h2>변동비</h2><p class="sub">이번 달 ' + won(c.variable) + '</p></div>' +
+      '<div class="sech"><div><h2>변동비</h2><p class="sub">이번 달 ' + won(c.variable) + (extra ? ' · 생활비 추가 ' + won(extra) : '') + '</p></div>' +
         '<button class="plus" data-act="add" data-kind="variable" aria-label="변동비 추가">' + ICON.plus + '</button></div>' +
-      '<div class="card">' + (m.variable.length ? m.variable.map(variableRow).join('') : emptyBox('변동비가 없어요', '부모님 생신·명절·경조사를 적어 두세요')) + '</div>' +
+      '<div class="card">' + (m.variable.length ? m.variable.map(variableRow).join('') : emptyBox('변동비가 없어요', '생활비를 넘겼거나 경조사가 있을 때 적어 두세요')) + '</div>' +
+      '<p class="note">기본 생활비는 고정비에 있으니, 여기에는 이번 달 넘긴 생활비와 경조사만 적습니다.</p>' +
     '</section>' +
 
     '<section class="sec">' +
@@ -616,7 +529,198 @@
     '</section>';
   }
 
-  var VIEWS = { home: viewHome, income: viewIncomeFixed, living: viewLiving, assets: viewAssets };
+  /* ── 뷰: 분석 ─────────────────────────────────────────────────────────── */
+  function fmtWan(v) {
+    if (!v) return '0';
+    var w = Math.round((v / 10000) * 10) / 10;
+    return (w % 1 === 0 ? num(w) : w.toFixed(1)) + '만';
+  }
+  function niceTop(v) {
+    if (!(v > 0)) return 1000000;
+    var mag = Math.pow(10, Math.floor(Math.log10(v)));
+    var n = v / mag;
+    var cands = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    var m = 10;
+    for (var i = 0; i < cands.length; i++) {
+      if (n <= cands[i]) { m = cands[i]; break; }
+    }
+    return m * mag;
+  }
+  function legendHTML(items) {
+    return '<div class="legend">' + items.map(function (it) {
+      return '<span><i style="background:' + it.c + '"></i>' + it.n + '</span>';
+    }).join('') + '</div>';
+  }
+  function shareRowHTML(name, amount, pctv, color) {
+    return '<div class="share"><span class="n"><i class="dot" style="background:' + (color || AXIS_COL.income) + '"></i>' + esc(name) + '</span>' +
+      '<span class="v">' + num(amount) + '원<em>' + pctv + '%</em></span></div>';
+  }
+
+  function trendChartSVG(rows) {
+    var W = 320, H = 168, padL = 34, padR = 4, padT = 12, padB = 24;
+    var plotW = W - padL - padR, plotH = H - padT - padB;
+    var max = 0;
+    rows.forEach(function (r) {
+      max = Math.max(max, r.income, r.fixed + r.variable, r.saving);
+    });
+    var top = niceTop(max);
+    var base = padT + plotH;
+    var g = plotW / rows.length;
+    var bw = Math.min(14, Math.max(7, g * 0.2));
+    var gap = 3;
+    var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="최근 ' + rows.length + '개월 수입·지출·저축 추이">';
+    [0, 0.5, 1].forEach(function (f) {
+      var y = padT + plotH * (1 - f);
+      s += '<line class="ch-grid" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '"/>';
+      s += '<text class="ch-t" x="' + (padL - 7) + '" y="' + (y + 3.2).toFixed(1) + '" text-anchor="end">' + fmtWan(top * f) + '</text>';
+    });
+    rows.forEach(function (r, i) {
+      var cx = padL + g * (i + 0.5);
+      var x0 = cx - (bw * 3 + gap * 2) / 2;
+      var hIn = r.income > 0 ? Math.max(2, (r.income / top) * plotH) : 0;
+      if (hIn) {
+        s += '<rect x="' + x0.toFixed(1) + '" y="' + (base - hIn).toFixed(1) + '" width="' + bw + '" height="' + hIn.toFixed(1) + '" rx="3" fill="' + AXIS_COL.income + '"/>';
+      }
+      var xf = x0 + bw + gap;
+      var hf = r.fixed > 0 ? Math.max(1.5, (r.fixed / top) * plotH) : 0;
+      var hv = r.variable > 0 ? Math.max(1.5, (r.variable / top) * plotH) : 0;
+      if (hf) {
+        s += '<rect x="' + xf.toFixed(1) + '" y="' + (base - hf).toFixed(1) + '" width="' + bw + '" height="' + hf.toFixed(1) + '" rx="' + (hv ? 0 : 3) + '" fill="' + AXIS_COL.fixed + '"/>';
+      }
+      if (hv) {
+        s += '<rect x="' + xf.toFixed(1) + '" y="' + (base - hf - hv - (hf ? 1.5 : 0)).toFixed(1) + '" width="' + bw + '" height="' + hv.toFixed(1) + '" rx="3" fill="' + AXIS_COL.variable + '"/>';
+      }
+      var hs = r.saving > 0 ? Math.max(2, (r.saving / top) * plotH) : 0;
+      if (hs) {
+        s += '<rect x="' + (xf + bw + gap).toFixed(1) + '" y="' + (base - hs).toFixed(1) + '" width="' + bw + '" height="' + hs.toFixed(1) + '" rx="3" fill="' + AXIS_COL.saving + '"/>';
+      }
+      s += '<text class="ch-x' + (r.cur ? ' on' : '') + '" x="' + cx.toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle">' + r.label + '</text>';
+    });
+    return s + '</svg>';
+  }
+
+  function summaryCardHTML(c) {
+    var prev = state.months[shiftMonth(ui.month, -1)];
+    var pc = prev ? calc(prev) : null;
+    var hasPrev = !!(pc && (pc.income || pc.spend || pc.saving));
+    function delta(now, before) {
+      if (!hasPrev) return '지난달 기록 없음';
+      var v = now - before;
+      if (!v) return '지난달과 같아요';
+      return '지난달보다 ' + (v > 0 ? '+' : '−') + num(Math.abs(v)) + '원';
+    }
+    function cell(k, value, foot, cls) {
+      return '<div class="kpi"><span class="k">' + k + '</span>' +
+        '<b' + (cls ? ' class="' + cls + '"' : '') + '>' + value + '<small>원</small></b>' +
+        '<span class="d">' + foot + '</span></div>';
+    }
+    return '<section class="sec"><div class="card">' +
+      '<div class="chead"><div><h2>이번 달 요약</h2><p class="sub">' + monthLabel(ui.month) + ' · 지난달과 비교</p></div></div>' +
+      '<div class="kpis">' +
+        cell('수입', num(c.income), delta(c.income, hasPrev ? pc.income : 0)) +
+        cell('지출', num(c.spend), delta(c.spend, hasPrev ? pc.spend : 0)) +
+        cell('저축·투자', num(c.saving), c.income > 0 ? '저축률 ' + c.saveRate.toFixed(1) + '%' : '이번 달 수입을 넣어 주세요') +
+        cell('남은 돈', num(c.left), c.income > 0 ? '수입의 ' + pctText(c.left, c.income) : '수입 − 지출 − 저축', c.left < 0 ? 'neg' : '') +
+      '</div>' +
+      '<p class="note">남은 돈 = 수입 − (고정비 + 변동비 + 저축·투자)</p>' +
+    '</div></section>';
+  }
+
+  function trendSection() {
+    var rows = [];
+    var any = false;
+    for (var i = 3; i >= 0; i--) {
+      var k = shiftMonth(ui.month, -i);
+      var c = calc(state.months[k] || emptyMonth());
+      if (c.income || c.spend || c.saving) any = true;
+      rows.push({
+        key: k, label: Number(k.split('-')[1]) + '월', cur: k === ui.month,
+        income: c.income, fixed: c.fixed, variable: c.variable, saving: c.saving
+      });
+    }
+    return '<section class="sec"><div class="sech"><div><h2>월별 수입·지출·저축</h2><p class="sub">최근 4개월 · 단위 만원</p></div></div>' +
+      '<div class="card">' +
+        legendHTML([
+          { n: '수입', c: AXIS_COL.income },
+          { n: '고정비', c: AXIS_COL.fixed },
+          { n: '변동비', c: AXIS_COL.variable },
+          { n: '저축·투자', c: AXIS_COL.saving }
+        ]) +
+        (any ? trendChartSVG(rows) : emptyBox('아직 비교할 달이 없어요', '이번 달 기록을 넣으면 다음 달부터 추이가 그려져요')) +
+        (any ? '<p class="note">지출 막대는 <b>고정비(아래) + 변동비(위)</b>로 쌓여 있어요. 기록이 없는 달은 0으로 보입니다.</p>' : '') +
+      '</div></section>';
+  }
+
+  function mixSection(c) {
+    var total = c.fixed + c.variable + c.saving;
+    var parts = [
+      { n: '고정비', v: c.fixed, col: AXIS_COL.fixed },
+      { n: '변동비', v: c.variable, col: AXIS_COL.variable },
+      { n: '저축·투자', v: c.saving, col: AXIS_COL.saving }
+    ];
+    if (!total) {
+      return '<section class="sec"><div class="sech"><div><h2>이번 달 지출 구성</h2><p class="sub">고정비 · 변동비 · 저축·투자</p></div></div>' +
+        '<div class="card">' + emptyBox('아직 이번 달 기록이 없어요', '수입·고정비를 넣으면 구성이 보여요') + '</div></section>';
+    }
+    var bar = parts.filter(function (p) { return p.v > 0; }).map(function (p) {
+      return '<i style="width:' + ratio(p.v, total).toFixed(2) + '%;background:' + p.col + '"></i>';
+    }).join('');
+    var rows = parts.map(function (p) {
+      return shareRowHTML(p.n, p.v, Math.round(ratio(p.v, total)), p.col);
+    }).join('');
+    var extraPct = c.variable > 0 ? Math.round(ratio(c.livingExtra, c.variable)) : 0;
+    return '<section class="sec"><div class="sech"><div><h2>이번 달 지출 구성</h2><p class="sub">고정비 · 변동비 · 저축·투자</p></div></div>' +
+      '<div class="card">' +
+        '<div class="bignum"><b>' + num(total) + '</b><span>원 · 수입의 ' + (c.income > 0 ? Math.round(ratio(total, c.income)) : 0) + '%</span></div>' +
+        '<div class="stack">' + bar + '</div>' +
+        '<div class="shares">' + rows + '</div>' +
+        '<div class="subsplit">' +
+          '<div class="ss-top"><span>변동비 중 <b>생활비 추가</b></span><span>' + won(c.livingExtra) + ' · ' + extraPct + '%</span></div>' +
+          '<div class="bar"><i style="width:' + Math.max(c.livingExtra > 0 ? 2 : 0, ratio(c.livingExtra, c.variable)) + '%;background:' + AXIS_COL.variable + '"></i></div>' +
+          '<p class="note">기본 생활비는 고정비에 들어 있어요. 여기 있는 금액만큼이 이번 달 넘긴 생활비입니다.</p>' +
+        '</div>' +
+      '</div></section>';
+  }
+
+  function analysisNetSection(net) {
+    var kinds = {};
+    state.net.assets.forEach(function (a) {
+      var k = a.kind || 'etc';
+      kinds[k] = (kinds[k] || 0) + (Number(a.amount) || 0);
+    });
+    var list = Object.keys(kinds).map(function (k) { return { k: k, v: kinds[k] }; })
+      .sort(function (a, b) { return b.v - a.v; });
+    var rows = list.map(function (g) {
+      return shareRowHTML(catLabel('asset', g.k), g.v, net.assets > 0 ? Math.round(ratio(g.v, net.assets)) : 0, AXIS_COL.saving);
+    }).join('');
+    return '<section class="sec"><div class="sech"><div><h2>순자산 · 대출</h2><p class="sub">지금 있는 돈 기준</p></div></div>' +
+      '<div class="card">' +
+        '<div class="bignum"><b class="' + (net.net < 0 ? 'over' : '') + '">' + num(net.net) + '</b><span>원 순자산</span></div>' +
+        '<div class="nw">' +
+          '<div class="nwrow"><span>총 자산</span><b>' + won(net.assets) + '</b></div>' +
+          '<div class="nwrow debt"><span>총 부채</span><b>−' + num(net.debts) + '원</b></div>' +
+          '<div class="nwrow"><span>월 상환 합계</span><b>' + won(net.monthly) + '</b></div>' +
+        '</div>' +
+        (rows ? '<div class="subsplit"><div class="ss-top"><span><b>자산 구성</b></span><span>' + state.net.assets.length + '건</span></div><div class="shares">' + rows + '</div></div>' : '') +
+      '</div></section>';
+  }
+
+  function viewAnalysis() {
+    var m = state.months[ui.month];
+    var c = calc(m);
+    var net = netTotals();
+    return summaryCardHTML(c) +
+      trendSection() +
+      mixSection(c) +
+      analysisNetSection(net) +
+      '<section class="sec">' +
+        '<div class="sech"><div><h2>대출</h2><p class="sub">잔액 ' + won(net.debts) + ' · 월 ' + won(net.monthly) + '</p></div>' +
+          '<button class="link" data-act="tab" data-tab="assets">관리</button></div>' +
+        '<div class="card">' + (state.net.debts.length ? state.net.debts.map(debtRow).join('') : emptyBox('등록된 대출이 없어요', '변동·자산 탭에서 대출을 추가해 보세요')) + '</div>' +
+      '</section>';
+  }
+
+  var VIEWS = { home: viewHome, income: viewIncomeFixed, assets: viewAssets, analysis: viewAnalysis };
 
   /* ── 렌더 ─────────────────────────────────────────────────────────────── */
   function renderHeader() {
@@ -640,8 +744,8 @@
     var tabs = [
       { k: 'home', l: '홈', i: ICON.home },
       { k: 'income', l: '수입·고정', i: ICON.wallet },
-      { k: 'living', l: '생활비', i: ICON.bag },
-      { k: 'assets', l: '변동·자산', i: ICON.chart }
+      { k: 'assets', l: '변동·자산', i: ICON.bag },
+      { k: 'analysis', l: '분석', i: ICON.chart }
     ];
     el.tabbar.innerHTML = tabs.map(function (t) {
       var on = ui.tab === t.k;
@@ -656,7 +760,8 @@
     renderTabbar();
     var view = el.view;
     var top = typeof opts.top === 'number' ? opts.top : view.scrollTop;
-    view.innerHTML = VIEWS[ui.tab]();
+    var fn = VIEWS[ui.tab] || VIEWS.home;
+    view.innerHTML = fn();
     view.scrollTop = top;
   }
 
@@ -737,23 +842,11 @@
       ],
       needName: true, needAmount: 'amount'
     },
-    living: {
-      title: '생활비 추가', editTitle: '생활비 수정', sub: '이번 달 쓴 돈', list: 'living', local: true,
-      defaults: function () { return { name: '', amount: 0, cat: 'food', owner: 'me', note: '' }; },
-      fields: [
-        { k: 'name', l: '내용', t: 'text', ph: '예: 이마트 장보기' },
-        { k: 'amount', l: '금액', t: 'money' },
-        { k: 'cat', l: '분류', t: 'pick', opts: optsOf('living') },
-        { k: 'owner', l: '쓴 사람', t: 'pick', opts: OWNER_OPTS },
-        { k: 'note', l: '메모 (선택)', t: 'text', ph: '예: 주말 장보기' }
-      ],
-      needName: true, needAmount: 'amount'
-    },
     variable: {
-      title: '변동비 추가', editTitle: '변동비 수정', sub: '비정기 지출', list: 'variable', local: true,
-      defaults: function () { return { name: '', amount: 0, cat: 'family' }; },
+      title: '변동비 추가', editTitle: '변동비 수정', sub: '생활비를 넘긴 만큼 · 비정기 지출', list: 'variable', local: true,
+      defaults: function () { return { name: '', amount: 0, cat: 'living' }; },
       fields: [
-        { k: 'name', l: '내용', t: 'text', ph: '예: 부모님 생신' },
+        { k: 'name', l: '내용', t: 'text', ph: '예: 외식·배달' },
         { k: 'amount', l: '금액', t: 'money' },
         { k: 'cat', l: '분류', t: 'pick', opts: optsOf('variable') }
       ],
@@ -855,53 +948,6 @@
     }
     touch(); save(); paint(); closeSheet();
     toast(f.id ? '수정했어요' : '추가했어요');
-  }
-
-  /* ── 예산·메모 시트 ───────────────────────────────────────────────────── */
-  function openBudget() {
-    var m = state.months[ui.month];
-    ui.form = { kind: 'budget', values: {} };
-    openSheet(
-      sheetHead('생활비 예산', monthLabel(ui.month) + ' 기준') +
-      '<div class="sheet-body">' +
-        '<div class="field"><label>이번 달 생활비 예산</label>' +
-          '<input class="inp money" id="budgetInput" data-money="1" inputmode="numeric" placeholder="0" value="' + (m.budget ? num(m.budget) : '') + '"></div>' +
-        '<p class="hint">식비·관리비·병원비·교통·생활용품을 모두 여기서 씁니다. 다음 달로 넘어가면 이 예산이 이어져요.</p>' +
-        '<p class="err" id="formErr" hidden></p>' +
-        '<div class="formbtns"><button class="btn ghost" data-act="close">취소</button>' +
-        '<button class="btn primary" data-act="saveBudget">저장</button></div>' +
-      '</div>',
-      { type: 'budget' }
-    );
-  }
-  function saveBudget() {
-    var v = parseMoney($('#budgetInput').value);
-    if (!v) { formError('예산을 입력해 주세요.'); return; }
-    ensureMonth(ui.month).budget = v;
-    touch(); save(); paint(); closeSheet();
-    toast('예산을 ' + won(v) + '으로 정했어요');
-  }
-
-  function openMemo() {
-    var m = state.months[ui.month];
-    ui.form = { kind: 'memo', values: {} };
-    openSheet(
-      sheetHead('이번 달 메모', '초과·지출 사유를 한 줄로') +
-      '<div class="sheet-body">' +
-        '<div class="field"><label>메모</label>' +
-          '<textarea class="inp" id="memoInput" rows="2" maxlength="80" placeholder="예: 치과 치료 32만 원이 예정에 없었어요">' + esc(m.memo || '') + '</textarea></div>' +
-        '<p class="hint">예산을 넘겼을 때 홈 화면에 사유로 보여요. 비워 두면 표시하지 않아요.</p>' +
-        '<div class="formbtns"><button class="btn ghost" data-act="close">취소</button>' +
-        '<button class="btn primary" data-act="saveMemo">저장</button></div>' +
-      '</div>',
-      { type: 'memo' }
-    );
-  }
-  function saveMemo() {
-    var t = String($('#memoInput').value || '').trim().slice(0, 80);
-    ensureMonth(ui.month).memo = t;
-    touch(); save(); paint(); closeSheet();
-    toast(t ? '메모를 저장했어요' : '메모를 비웠어요');
   }
 
   /* ── 설정 시트 ────────────────────────────────────────────────────────── */
@@ -1049,10 +1095,6 @@
         deleteCurrent();
         return;
       }
-      case 'budget': openBudget(); return;
-      case 'saveBudget': saveBudget(); return;
-      case 'memo': openMemo(); return;
-      case 'saveMemo': saveMemo(); return;
       case 'copyFixed': copyPrevFixed(); return;
       case 'clearSample': {
         if (Date.now() - clearArmed > 3000) {
