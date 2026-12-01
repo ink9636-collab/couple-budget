@@ -1,0 +1,18 @@
+rules_version = '2';
+// fitlog-sante 프로젝트에 배포할 규칙 예시 (2026-12-01)
+// - 기존 users/{userId} 규칙은 그대로 두고 budgets/couple-main만 추가한다.
+// - '아내분이메일@example.com' 자리에 실제 공유할 Google/이메일 계정을 넣는다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email == 'ink9636@gmail.com';
+    }
+
+    match /budgets/couple-main {
+      allow read, write: if request.auth != null
+        && request.auth.token.email in ['ink9636@gmail.com', '아내분이메일@example.com'];
+    }
+  }
+}

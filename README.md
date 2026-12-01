@@ -1,0 +1,119 @@
+# 우리 가계부 (couple-budget)
+
+성원 님과 아내분이 함께 쓰는 **월간 현금흐름·자산 관리 가계부** PWA. v1.0.0.
+
+- 순수 HTML/CSS/JS 단일 화면 (프레임워크 없음, 빌드 없음)
+- 로그인 전에는 `localStorage`에, 로그인하면 Firebase Firestore `budgets/couple-main`에 저장
+- Google 로그인 + 이메일/비밀번호 로그인·회원가입 지원
+
+## 실행
+
+```bash
+cd work/couple-budget-repo
+python3 -m http.server 8811 --bind 127.0.0.1
+# http://127.0.0.1:8811/
+```
+
+GitHub Pages 등 정적 호스팅에 폴더를 그대로 올리면 되고, 아이폰 사파리에서 열어 **홈 화면에 추가**하면 앱처럼 실행된다(서비스 워커).
+
+## 파일
+
+| 파일 | 설명 |
+| --- | --- |
+| `index.html` | 화면 뼈대(헤더·본문·탭바·시트 루트) |
+| `styles.css` | Plab(fitlog v5) 디자인 시스템 토큰과 컴포넌트 |
+| `app.js` | 상태·계산·렌더·시트·이벤트·Firestore 동기화 |
+| `sw.js` | 서비스 워커(화면 네트워크 우선, 자산 캐시) |
+| `manifest.webmanifest` | PWA 매니페스트 |
+| `assets/app-icon*.png` | 앱 아이콘(192·512·maskable) |
+| `assets/PretendardVariable.woff2` | 오프라인에서도 쓰는 본문 서체 |
+| `firestore.rules.example` | 배포해야 하는 Firestore 규칙 예시 |
+
+## 화면
+
+1. **홈** — 이번 달 남은 돈(수입−고정−생활−변동−저축), 수입/지출/저축률, 5대 축 비중, 생활비 예산 게이지(초과 시 빨간색 + 사유), 대출·순자산 요약, 최근 내역
+2. **수입·고정** — 수입(성원/아내/공동 태그), 고정비 납부 체크 토글, 전월 고정비 불러오기
+3. **생활비** — 예산 대비 사용액·잔액·초과, 분류별 지출, 한 줄 메모, 추가/수정/삭제
+4. **변동·자산** — 변동비, 저축·투자, 순자산(총자산−총부채), 대출별 잔액·월 상환액
+
+## 데이터 구조 (`localStorage: coupleBudget.state.v1`)
+
+```json
+{
+  "v": 1,
+  "meta": { "updatedAt": 1764550000000, "sample": true },
+  "net": {
+    "debts":  [{ "id": "...", "name": "신용대출", "balance": 18400000, "monthly": 617000, "rate": 5.4 }],
+    "assets": [{ "id": "...", "name": "예금", "amount": 14500000, "kind": "deposit" }]
+  },
+  "months": {
+    "2026-12": {
+      "budget": 1200000,
+      "memo": "치과 치료 32만 원이 예정에 없었어요",
+      "incomes":  [{ "id": "...", "name": "성원 월급", "amount": 4820000, "owner": "me", "kind": "salary" }],
+      "fixed":    [{ "id": "...", "name": "월세", "amount": 900000, "cat": "housing", "owner": "joint", "paid": true }],
+      "living":   [{ "id": "...", "name": "이마트 장보기", "amount": 214600, "cat": "food", "owner": "wife", "note": "" }],
+      "variable": [{ "id": "...", "name": "부모님 생신", "amount": 300000, "cat": "family" }],
+      "savings":  [{ "id": "...", "name": "적금", "amount": 500000, "kind": "save", "owner": "me" }]
+    }
+  }
+}
+```
+
+- `owner`: `me`(성원) · `wife`(아내) · `joint`(공동)
+- 월을 새로 넘기면 그 달이 자동 생성되고, 직전 달의 생활비 **예산**만 이어받는다(고정비는 `전월 고정비 불러오기` 버튼으로 복사).
+- 대출·자산은 월과 무관한 현재 잔액이다.
+- 계산: 남은 돈 = 수입 − (고정비 + 생활비 + 변동비 + 저축·투자), 저축률 = 저축·투자 ÷ 수입, 순자산 = 자산 − 대출 잔액.
+
+## 동기화
+
+- 로그인(Google 또는 이메일) → `budgets/couple-main` 문서의 `payload`(JSON 문자열)·`updatedAt`·`updatedBy`를 읽고 쓴다.
+- 변경은 900ms 디바운스로 저장하고, `onSnapshot`으로 배우자 기기의 변경을 즉시 반영한다.
+- 충돌은 **마지막 저장 우선**(updatedAt 비교)이며, 오프라인이면 localStorage에 쌓아 두고 연결되면 다시 저장한다.
+- 로그아웃해도 이 기기의 기록은 남는다.
+- **예시 데이터 보호**: 샘플은 `updatedAt = 0`이고 클라우드로 올리지 않는다. 새 기기에서 로그인하면 클라우드 가계부를 먼저 불러오므로, 샘플이 실제 기록을 덮어쓰지 않는다. 로그인 상태에서 `예시 데이터 비우기`를 누르면 클라우드에 가계부가 있으면 그것을 불러온다.
+
+## Firebase 설정 (배포 전에 필요)
+
+프로젝트: `fitlog-sante` (핏로그와 같은 프로젝트, 서울 리전). 웹 설정은 `work/fitlog-firebase-config.json`과 동일하게 `app.js`의 `FB_CFG`에 들어 있다.
+
+1. **Authentication › Sign-in method › 이메일/비밀번호 사용 설정** — 지금은 Google만 켜져 있어 이메일 로그인 시 `auth/operation-not-allowed`가 난다.
+2. **Authentication › Settings › 승인된 도메인** — 배포 도메인 추가. `ink9636-collab.github.io`는 이미 등록돼 있으므로 GitHub Pages(`https://ink9636-collab.github.io/couple-budget/`)로 올리면 그대로 동작한다.
+3. **Firestore 규칙** — 현재 배포된 규칙은 `users/{userId}`만 허용해서 `budgets/couple-main`은 **권한 거부**된다. 아래를 추가해야 동기화가 켜진다(`firestore.rules.example`).
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email == 'ink9636@gmail.com';
+    }
+    // 부부 공유 가계부 — 두 사람 이메일만 허용
+    match /budgets/couple-main {
+      allow read, write: if request.auth != null
+        && request.auth.token.email in ['ink9636@gmail.com', '아내분이메일@example.com'];
+    }
+  }
+}
+```
+
+- 이메일/비밀번호 가입을 켜면 프로젝트에 누구나 계정을 만들 수 있으므로, 위처럼 **이메일 allowlist**로 묶는 것이 안전하다. 아내분 이메일을 넣고 배포하면 된다.
+- 규칙을 넓게(`request.auth != null`) 두면 로그인한 아무 계정이나 가계부를 읽을 수 있으니 권장하지 않는다.
+
+## 검증 (2026-12-01)
+
+- Chromium 390×844(iPhone 14 뷰포트) · 320×568 · 375×667 · 430×932 레이아웃 확인, 가로 넘침 없음
+- 27개 동작 체크 통과: 탭 전환, 생활비 추가(콤마 자동)·수정·두 번 눌러 삭제, 고정비 납부 토글, 다음 달 이동·전월 고정비 복사, 예산 수정, 메모 저장, 설정 열기, 새로고침 후 유지
+- `node v20.18.0 --check app.js` · `node --check sw.js` 통과(문법 오류 0건), esprima 파싱도 통과
+- 동기화 병합 가드 7건: 예시 데이터가 클라우드 값을 덮지 않음, 원격 updatedAt 채택, 샘플은 클라우드에 안 올림, 편집하면 저장
+- 서비스 워커 등록·캐시 9개 항목·오프라인 재접속 렌더 확인
+- 콘솔 에러 0건
+- Firebase SDK 로드·초기화 확인(실제 gstatic에서 로드). Google 로그인은 `127.0.0.1`이 승인 도메인이 아니라 `auth/unauthorized-domain`으로 정상 거부됨.
+
+## 남은 일
+
+- GitHub 저장소 생성과 Pages 배포(권한상 사용자 확인 필요)
+- 아내분 이메일 확정 → Firestore 규칙에 추가, 필요하면 이메일/비밀번호 로그인 방식 켜기
+- 실사용 데이터 입력 시작(설정 › 예시 데이터 비우기)
