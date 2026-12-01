@@ -1,6 +1,6 @@
 # SSpay (couple-budget)
 
-성원 님과 소영 님이 함께 쓰는 **월간 현금흐름·자산 관리 가계부** PWA. v1.1.3.
+성원 님과 소영 님이 함께 쓰는 **월간 현금흐름·자산 관리 가계부** PWA. v1.1.4.
 
 - 순수 HTML/CSS/JS 단일 화면 (프레임워크 없음, 빌드 없음)
 - 로그인 전에는 `localStorage`에, 로그인하면 Firebase Firestore `budgets/couple-main`에 저장
@@ -119,7 +119,30 @@ iOS Safari는 ITP 때문에 `signInWithRedirect`로 돌아오면 로그인 세�
 - 팝업 자체를 띄울 수 없을 때(`auth/popup-blocked`, `auth/operation-not-supported-in-this-environment`, `auth/web-storage-unsupported`)만 `signInWithRedirect`로 폴백하고, 시트에 "Google 화면으로 이동해요" 안내를 띄운다.
 - `Cloud.ensure()`에서 `auth.getRedirectResult()`가 오류를 내면 `authMessage()`로 풀어 `showAuthError()`(시트 안 오류 문구, 시트가 닫혀 있으면 토스트)로 알린다.
 
-## 검증 (2026-12-01 · v1.1.3)
+## 홈 순자산 카드 (v1.1.4)
+
+홈 탭의 순자산 카드는 **기본이 `대출 제외`**다. 대출 잔액에 가려지는 총 자산이 먼저 보이게 하려는 것이다.
+
+- 기본(`ui.includeDebt === false`): 제목 `순자산`, 부제 `대출 제외 기준 · 대출 N건`, 본문에는 **`총 자산` 한 줄**(보유 자산 합계)만 크게 보여 준다.
+- 카드 헤더의 **`대출 포함`** 알약 버튼(`data-act="toggleDebt"`, `aria-pressed`)을 누르면 `대출 포함 중`으로 바뀌고 **`총 자산`·`총 부채`·`순자산`** 세 줄과 부제 `대출 포함 · 월 상환 …원`이 함께 나온다.
+- 토글은 화면 표시만 바꾸고 저장 데이터(자산·대출)는 건드리지 않는다. 새로 열면 항상 `대출 제외`로 시작한다.
+- `변동·자산` 탭과 `분석` 탭의 순자산·대출 상세는 그대로다.
+
+## 로그인 상태 깜빡임 제거 (v1.1.4)
+
+- `boot()`이 이제 **지연 없이 바로 `Cloud.ensure()`**를 부른다. 예전에는 800ms 뒤에 `firebase:authUser:` 키가 있을 때만 불러와서, 앱을 열자마자 설정을 누르면 로그인 폼이 잠깐 보였다가 계정 카드로 바뀌었다.
+- 설정 시트는 `Cloud.status === 'loading'`이고 아직 사용자가 정해지지 않았을 때 로그인 폼 대신 **`로그인 상태 확인 중…`**을 보여 준다. `onAuthStateChanged`가 오면 계정 카드 또는 로그인 폼으로 바로 갱신된다.
+
+## 검증 (2026-12-01 · v1.1.4)
+
+- esprima로 `app.js`·`sw.js` 문법 검증 통과(this 환경에 node 없음), `manifest.webmanifest` JSON 유효
+- Playwright(iPhone UA 390×844) 검증 36건 전부 통과 — `work/sspay-v114-test/test_v114.py`
+  - 홈: 기본 제목 `순자산`·부제 `대출 제외 기준 · 대출 2건`·`총 자산` 한 줄(15,500,000원, 대출 제외) / 토글 켜면 `총 자산`·`총 부채`(−7,500,000원)·`순자산`(8,000,000원)과 `대출 포함 · 월 상환 590,000원` / 두 번 누르면 원상 복구 / 토글해도 스크롤 위치·저장 데이터 그대로 / `변동·자산` 탭 상세 유지
+  - 설정: 로딩 중 `로그인 상태 확인 중…`만 보이고 로그인 폼 0회(미로그인·로그인 사용자 모두), 로그인 사용자는 계정 카드로 바로 / 저장된 세션이 없어도 boot 직후(약 0.1초) SDK 요청 시작
+  - 실제 Firebase SDK(10.12.5): 초기화 완료, 콘솔·페이지 에러 0건, 캐시 `couple-budget-v1.1.4`, 캐시된 자산은 모두 `?v=7`, 설정 하단 `SSpay v1.1.4`
+- 스크린샷: `downloads/SSpay-v114-home-nodebt.png`(대출 제외), `downloads/SSpay-v114-home-withdebt.png`(대출 포함), `downloads/SSpay-v114-card-*.png`, `downloads/SSpay-v114-settings-checking.png`
+
+## 예전 검증 (2026-12-01 · v1.1.3)
 
 - esprima로 `app.js`·`sw.js` 문법 검증 통과(this 환경에 node 없음), `manifest.webmanifest` JSON 유효
 - Firebase SDK를 스텁으로 바꾼 Playwright(iPhone UA 390×844) 검증 22건 통과: 설정 시트를 열면 프리웜 완료(`Cloud.auth` 존재) → 클릭 시 `signInWithPopup`(provider `google.com`, `prompt: select_account`)만 호출, 리다이렉트 0건 / `popup-blocked`·`operation-not-supported`일 때만 리다이렉트 폴백 + 안내 문구 / 창을 닫으면 폴백 없이 "로그인 창이 닫혔어요" / `getRedirectResult` 오류는 시트 안·토스트로 안내

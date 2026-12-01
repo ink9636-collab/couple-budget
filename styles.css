@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SSpay — v1.1.2
+   SSpay — v1.1.4
    Plab(fitlog v5) 디자인 시스템: 순백 카드 · 미색 바탕 · 1px 헤어라인 ·
    딥 네이비/블랙 · 라임 포인트 · Pretendard Variable
    ========================================================================== */
@@ -148,6 +148,21 @@ h1,h2,h3,p{margin:0}
   transition:transform .12s ease;
 }
 .link:active{transform:scale(.95)}
+
+/* v1.1.4: 카드 헤더 오른쪽 도구 묶음 + 순자산 카드의 `대출 포함` 알약 토글 */
+.chead-tools{display:flex;align-items:center;gap:6px;flex:none;padding-top:1px}
+.pill{
+  flex:none;font-size:11.5px;font-weight:800;letter-spacing:-.01em;color:var(--muted);
+  background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:6px 10px;
+  transition:background .14s ease,color .14s ease,border-color .14s ease,transform .12s ease;
+}
+.pill:active{transform:scale(.95)}
+.pill.on{background:var(--lime-soft);border-color:var(--lime-chip);color:var(--lime-ink)}
+
+/* v1.1.4: 로그인 상태 확인 중 안내(설정 시트) */
+.authcheck{display:flex;align-items:center;gap:9px;padding:13px 2px;font-size:12.5px;font-weight:700;color:var(--muted)}
+.authcheck i{display:block;width:14px;height:14px;border-radius:50%;border:2px solid var(--line-2);border-top-color:var(--lime-ink);animation:sspin .8s linear infinite}
+@keyframes sspin{to{transform:rotate(360deg)}}
 
 .sech{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 2px 10px}
 .sech h2{font-size:15.5px;font-weight:800;letter-spacing:-.03em}

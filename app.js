@@ -99,10 +99,11 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.3';
+  var APP_VERSION = '1.1.4';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
-  var ui = { tab: 'home', month: todayKey(), form: null };
+  /* v1.1.4: 홈 순자산 카드의 `대출 포함` 토글. 끄면(기본) 대출을 빼고 총 자산만 보여 준다. */
+  var ui = { tab: 'home', month: todayKey(), form: null, includeDebt: false };
 
   var el = {};
 
@@ -350,15 +351,25 @@
       '</div></section>';
   }
 
+  /* v1.1.4: 기본은 대출을 빼고 총 자산만. 헤더의 `대출 포함` 토글을 켜면 부채·순자산까지 보여 준다. */
   function netCardHTML(net) {
-    return '<section class="sec"><div class="card">' +
-      '<div class="chead"><div><h2>대출 · 순자산</h2><p class="sub">대출 ' + net.debtCount + '건 · 월 상환 ' + won(net.monthly) + '</p></div>' +
-        '<button class="link" data-act="tab" data-tab="assets">관리</button></div>' +
-      '<div class="nw">' +
-        '<div class="nwrow"><span>총 자산</span><b>' + won(net.assets) + '</b></div>' +
+    var on = !!ui.includeDebt;
+    var sub = on
+      ? '대출 포함 · 월 상환 ' + won(net.monthly)
+      : '대출 제외 기준 · 대출 ' + net.debtCount + '건';
+    var rows = on
+      ? '<div class="nwrow"><span>총 자산</span><b>' + won(net.assets) + '</b></div>' +
         '<div class="nwrow debt"><span>총 부채</span><b>−' + num(net.debts) + '원</b></div>' +
-        '<div class="nwrow total"><span>순자산</span><b class="' + (net.net < 0 ? 'neg' : '') + '">' + num(net.net) + '원</b></div>' +
-      '</div>' +
+        '<div class="nwrow total"><span>순자산</span><b class="' + (net.net < 0 ? 'neg' : '') + '">' + num(net.net) + '원</b></div>'
+      : '<div class="nwrow total"><span>총 자산</span><b class="' + (net.assets < 0 ? 'neg' : '') + '">' + num(net.assets) + '원</b></div>';
+    return '<section class="sec"><div class="card">' +
+      '<div class="chead"><div><h2>순자산</h2><p class="sub">' + sub + '</p></div>' +
+        '<div class="chead-tools">' +
+          '<button class="pill' + (on ? ' on' : '') + '" data-act="toggleDebt" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+            (on ? '대출 포함 중' : '대출 포함') + '</button>' +
+          '<button class="link" data-act="tab" data-tab="assets">관리</button>' +
+        '</div></div>' +
+      '<div class="nw">' + rows + '</div>' +
     '</div></section>';
   }
 
@@ -1051,7 +1062,11 @@
   function renderSettings() {
     var u = Cloud.user;
     var account;
-    if (u) {
+    if (!u && Cloud.status === 'loading') {
+      /* v1.1.4: 로그인 상태를 확인하는 동안 로그인 폼을 잠깐 보여 주지 않는다(깜빡임 방지).
+         onAuthStateChanged가 오면 계정 카드 또는 로그인 폼으로 바로 갱신된다. */
+      account = '<div class="authcheck"><i></i><span>로그인 상태 확인 중…</span></div>';
+    } else if (u) {
       account = '<div class="acct"><div class="av">' + esc((u.email || '?').slice(0, 1)) + '</div>' +
           '<div class="who"><b>' + esc(u.email || u.displayName || '로그인됨') + '</b><span>둘의 가계부에 연결됐어요</span></div></div>' +
         '<div class="sync ' + syncClass() + '"><i></i>' + esc(syncLabel()) + '</div>' +
@@ -1166,6 +1181,11 @@
         return;
       }
       case 'copyFixed': copyPrevFixed(); return;
+      /* v1.1.4: 홈 순자산 카드의 대출 포함 토글 — 화면만 바꾸고 스크롤 위치는 유지한다. */
+      case 'toggleDebt':
+        ui.includeDebt = !ui.includeDebt;
+        paint();
+        return;
       case 'syncNow': Cloud.syncNow(); return;
       case 'logout': doLogout(); return;
       case 'loginGoogle': doGoogle(); return;
@@ -1566,14 +1586,10 @@
     saveLocal();
     registerSW();
 
-    // 이전에 로그인한 적이 있으면 조용히 세션 복구를 시도한다.
-    setTimeout(function () {
-      try {
-        var keys = Object.keys(localStorage);
-        var has = keys.some(function (k) { return k.indexOf('firebase:authUser:') === 0; });
-        if (has) Cloud.ensure().catch(function () {});
-      } catch (e) { /* 무시 */ }
-    }, 800);
+    /* v1.1.4: 세션 복구를 지연 없이 바로 시작한다.
+       예전에는 800ms 뒤에 firebase:authUser 키가 있을 때만 불러왔기 때문에,
+       앱을 열자마자 설정을 누르면 로그인 폼이 잠깐 보였다가 계정으로 바뀌는 깜빡임이 있었다. */
+    Cloud.ensure().catch(function () { /* 상태 표시는 ensure 안에서 처리 */ });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
