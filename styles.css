@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SSpay — v1.1.0
+   SSpay — v1.1.1
    Plab(fitlog v5) 디자인 시스템: 순백 카드 · 미색 바탕 · 1px 헤어라인 ·
    딥 네이비/블랙 · 라임 포인트 · Pretendard Variable
    ========================================================================== */
@@ -251,6 +251,11 @@ h1,h2,h3,p{margin:0}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .row .s{display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0}
+.row .mem{
+  display:block;margin-top:3px;
+  font-size:11.5px;font-weight:550;color:var(--muted);letter-spacing:-.01em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
 .tag{
   flex:none;display:inline-flex;align-items:center;height:19px;padding:0 6px;
   border-radius:6px;background:var(--surface-2);border:1px solid var(--line);
@@ -259,25 +264,12 @@ h1,h2,h3,p{margin:0}
 .tag.me{background:var(--lime-soft);border-color:transparent;color:var(--lime-ink)}
 .tag.wife{background:#FFF1E6;border-color:transparent;color:#9A5B12}
 .tag.joint{background:var(--info-soft);border-color:transparent;color:#1B4C9E}
-.tag.paid{background:var(--surface-3);border-color:transparent;color:var(--dim)}
 .row .amt{
   flex:none;font-size:14.5px;font-weight:750;letter-spacing:-.03em;
   font-variant-numeric:tabular-nums;color:var(--txt);
 }
 .row .amt.neg{color:var(--txt-2)}
 .row .amt.pos{color:var(--lime-ink)}
-.row.done .t{color:var(--muted)}
-.row.done .amt{color:var(--dim)}
-.row.sub-line .s span{font-size:11px;color:var(--muted);font-weight:550}
-
-.ck{
-  flex:none;width:25px;height:25px;border-radius:8px;
-  border:1.6px solid var(--line-2);background:#fff;color:transparent;
-  display:grid;place-items:center;transition:background .15s ease,border-color .15s ease,transform .12s ease;
-}
-.ck svg{width:14px;height:14px}
-.ck.on{background:var(--brand);border-color:var(--brand);color:var(--lime)}
-.ck:active{transform:scale(.9)}
 
 .empty{
   padding:20px 4px 12px;text-align:center;
@@ -291,12 +283,6 @@ h1,h2,h3,p{margin:0}
   font-size:12.5px;font-weight:700;color:var(--muted);
 }
 .totalrow b{font-size:15px;font-weight:800;color:var(--txt);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
-
-/* ── 진행바(고정비 납부) ─────────────────────────────────────────────────── */
-.prog{display:flex;align-items:center;gap:10px;margin:12px 0 4px}
-.prog .bar{flex:1;margin:0;height:6px}
-.prog .bar i{background:var(--lime)}
-.prog .lbl{flex:none;font-size:11px;font-weight:800;color:var(--lime-ink);font-variant-numeric:tabular-nums}
 
 /* ── 분류별 ─────────────────────────────────────────────────────────────── */
 .cat{padding:9px 0}
@@ -502,9 +488,8 @@ textarea.inp{height:auto;min-height:76px;padding:13px 14px;line-height:1.5;resiz
 .plus svg{width:15px;height:15px}
 
 /* 터치 영역 확장(iOS 44pt 권장) */
-.plus,.mnav,.ck{position:relative}
+.plus,.mnav{position:relative}
 .plus::after,.mnav::after{content:"";position:absolute;inset:-7px;border-radius:14px}
-.ck::after{content:"";position:absolute;inset:-6px;border-radius:12px}
 
 /* 시트가 열려 있을 때 토스트는 위쪽에 */
 .toast.top{bottom:auto;top:calc(14px + var(--sat));transform:translate(-50%,-8px)}
@@ -533,6 +518,7 @@ textarea.inp{height:auto;min-height:76px;padding:13px 14px;line-height:1.5;resiz
 
 /* ══════════════════════════════════════════════════════════════════
    v1.1.0 · 분석 탭 (KPI · SVG 차트 · 구성 비율) · 생활비 안내 문구
+   v1.1.1 · 고정비 납부 체크·진행률 제거 · 항목 세부 내역 한 줄
    ══════════════════════════════════════════════════════════════════ */
 .note{margin:9px 2px 0;font-size:11.5px;font-weight:550;color:var(--muted);line-height:1.55;letter-spacing:-.01em}
 .note b{font-weight:800;color:var(--txt-2)}

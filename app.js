@@ -1,7 +1,8 @@
 /* ==========================================================================
-   SSpay v1.1.0
+   SSpay v1.1.1
    부부 공유 월간 현금흐름·자산 관리 가계부
    - 생활비는 고정비(기본 생활비)에 포함, 넘긴 만큼만 변동비(생활비 추가)에 기록
+   - v1.1.1: 고정비 납부 체크·진행률 제거, 항목마다 세부 내역(memo) 한 줄 표시
    - 탭: 홈 · 수입·고정 · 변동·자산 · 분석
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
@@ -85,7 +86,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.0';
+  var APP_VERSION = '1.1.1';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   var ui = { tab: 'home', month: todayKey(), form: null };
@@ -101,6 +102,8 @@
     if ('amount' in o) o.amount = Number(o.amount) || 0;
     if ('balance' in o) o.balance = Number(o.balance) || 0;
     if ('monthly' in o) o.monthly = Number(o.monthly) || 0;
+    o.memo = typeof o.memo === 'string' ? o.memo : '';
+    /* v1.1.1: 납부 체크를 화면에서 없앴지만, 예전 저장 데이터의 paid 값은 그대로 보존한다. */
     o.paid = !!o.paid;
     o.createdAt = Number(o.createdAt) || 0;
     return o;
@@ -119,7 +122,7 @@
       var fixed = arr(m.fixed).map(normItem);
       // v1.1.0: 생활비 탭이 없어져도 예전 기록이 사라지지 않도록 고정비(생활비)로 옮긴다.
       arr(m.living).map(normItem).forEach(function (x) {
-        fixed.push(Object.assign({}, x, { cat: 'living', paid: true }));
+        fixed.push(Object.assign({}, x, { cat: 'living' }));
       });
       s.months[k] = {
         budget: Number(m.budget) || 0,
@@ -185,33 +188,31 @@
     }
 
     function buildMonth(key, o) {
-      var past = key !== cur;
-      function paid(v) { return past ? true : !!v; }
       function t(day, hour) { return mk(key, day, hour); }
       var m = {
         budget: 0,
         memo: '',
         incomes: [
-          { id: uid(), name: '성원 월급', amount: o.me, owner: 'me', kind: 'salary', createdAt: t(1, 9) },
-          { id: uid(), name: '소영 월급', amount: o.wife, owner: 'wife', kind: 'salary', createdAt: t(1, 9) }
+          { id: uid(), name: '성원 월급', amount: o.me, owner: 'me', kind: 'salary', memo: '플랩풋볼 급여 · 25일 입금', createdAt: t(1, 9) },
+          { id: uid(), name: '소영 월급', amount: o.wife, owner: 'wife', kind: 'salary', memo: '급여 · 25일 입금', createdAt: t(1, 9) }
         ],
         fixed: [
-          { id: uid(), name: '월세', amount: 900000, cat: 'housing', owner: 'joint', paid: paid(true), createdAt: t(1, 10) },
-          { id: uid(), name: '기본 생활비', amount: o.living, cat: 'living', owner: 'joint', paid: paid(false), createdAt: t(1, 10) },
-          { id: uid(), name: '통신비', amount: 132000, cat: 'telecom', owner: 'joint', paid: paid(true), createdAt: t(2, 10) },
-          { id: uid(), name: '넷플릭스 · 유튜브', amount: 21500, cat: 'sub', owner: 'joint', paid: paid(true), createdAt: t(2, 10) },
-          { id: uid(), name: '실손보험', amount: 214000, cat: 'insurance', owner: 'me', paid: paid(false), createdAt: t(2, 10) },
-          { id: uid(), name: '신용대출 상환', amount: 617000, cat: 'loan', owner: 'me', paid: paid(true), createdAt: t(3, 10) },
-          { id: uid(), name: '자동차 할부', amount: 285000, cat: 'loan', owner: 'wife', paid: paid(false), createdAt: t(3, 10) }
+          { id: uid(), name: '월세', amount: 900000, cat: 'housing', owner: 'joint', memo: '집주인 계좌로 자동이체', createdAt: t(1, 10) },
+          { id: uid(), name: '기본 생활비', amount: o.living, cat: 'living', owner: 'joint', memo: '공동 계좌 · 식비·생활용품', createdAt: t(1, 10) },
+          { id: uid(), name: '통신비', amount: 132000, cat: 'telecom', owner: 'joint', memo: '통신비 · 인터넷', createdAt: t(2, 10) },
+          { id: uid(), name: '넷플릭스 · 유튜브', amount: 21500, cat: 'sub', owner: 'joint', memo: '구독 · 넷플릭스 + 유튜브', createdAt: t(2, 10) },
+          { id: uid(), name: '실손보험', amount: 214000, cat: 'insurance', owner: 'me', memo: '보험 · 성원 계좌', createdAt: t(2, 10) },
+          { id: uid(), name: '신용대출 상환', amount: 617000, cat: 'loan', owner: 'me', memo: '성원 계좌 자동이체', createdAt: t(3, 10) },
+          { id: uid(), name: '자동차 할부', amount: 285000, cat: 'loan', owner: 'wife', memo: '소영 계좌 자동이체', createdAt: t(3, 10) }
         ],
         living: [],
         variable: (o.variable || []).map(function (v) {
-          return { id: uid(), name: v[0], amount: v[1], cat: v[2], createdAt: t(v[3] || 8, v[4] || 13) };
+          return { id: uid(), name: v[0], amount: v[1], cat: v[2], createdAt: t(v[3] || 8, v[4] || 13), memo: v[5] || '' };
         }),
         savings: [
-          { id: uid(), name: '주택청약', amount: 200000, kind: 'housing', owner: 'joint', createdAt: t(1, 9) },
-          { id: uid(), name: '적금', amount: 500000, kind: 'save', owner: 'me', createdAt: t(1, 9) },
-          { id: uid(), name: 'ETF 자동매수', amount: 300000, kind: 'invest', owner: 'me', createdAt: t(1, 9) }
+          { id: uid(), name: '주택청약', amount: 200000, kind: 'housing', owner: 'joint', memo: '청약저축 · 매달 자동이체', createdAt: t(1, 9) },
+          { id: uid(), name: '적금', amount: 500000, kind: 'save', owner: 'me', memo: '우리은행 적금 · 5일', createdAt: t(1, 9) },
+          { id: uid(), name: 'ETF 자동매수', amount: 300000, kind: 'invest', owner: 'me', memo: '증권 계좌 자동매수', createdAt: t(1, 9) }
         ]
       };
       if (o.extra) {
@@ -236,10 +237,10 @@
     months[cur] = buildMonth(cur, {
       me: 4820000, wife: 3140000, living: 1200000, extra: 180000,
       variable: [
-        ['부모님 생신', 300000, 'family', 3],
-        ['친구 결혼식 축의금', 200000, 'event', 5],
-        ['외식·배달', 180000, 'living', 6],
-        ['생활용품 추가', 68000, 'living', 8]
+        ['부모님 생신', 300000, 'family', 3, 13, '현금 · 직접 전달'],
+        ['친구 결혼식 축의금', 200000, 'event', 5, 13, '계좌 이체'],
+        ['외식·배달', 180000, 'living', 6, 13, '카드 결제'],
+        ['생활용품 추가', 68000, 'living', 8, 13, '이마트 · 다이소']
       ]
     });
 
@@ -273,14 +274,13 @@
     m = m || emptyMonth();
     var income = sumBy(m.incomes, 'amount');
     var fixed = sumBy(m.fixed, 'amount');
-    var fixedPaid = m.fixed.reduce(function (s, x) { return s + (x.paid ? x.amount : 0); }, 0);
     var variable = sumBy(m.variable, 'amount');
     var saving = sumBy(m.savings, 'amount');
     var livingExtra = m.variable.reduce(function (s, x) { return s + (x.cat === 'living' ? x.amount : 0); }, 0);
     var spend = fixed + variable;
     var outflow = spend + saving;
     return {
-      income: income, fixed: fixed, fixedPaid: fixedPaid,
+      income: income, fixed: fixed,
       variable: variable, saving: saving, livingExtra: livingExtra,
       spend: spend, outflow: outflow, left: income - outflow,
       saveRate: income > 0 ? (saving / income) * 100 : 0,
@@ -305,9 +305,13 @@
   function emptyBox(title, sub) {
     return '<div class="empty"><b>' + esc(title) + '</b>' + (sub ? esc(sub) : '') + '</div>';
   }
-  function ownerTag(owner, paid) {
-    if (paid) return '<span class="tag paid">납부 완료</span>';
+  function ownerTag(owner) {
     return '<span class="tag ' + (owner || 'joint') + '">' + ownerLabel(owner) + '</span>';
+  }
+  /* 항목 이름 아래 한 줄로 보이는 세부 내역(이체 계좌·구성 등) */
+  function memoLine(x) {
+    var s = String(x.memo == null ? '' : x.memo).trim();
+    return s ? '<span class="mem">' + esc(s) + '</span>' : '';
   }
   function catTag(kind, v) {
     return '<span class="tag">' + catLabel(kind, v) + '</span>';
@@ -413,28 +417,23 @@
   function incomeRow(x) {
     return '<button class="row" data-act="edit" data-kind="income" data-id="' + x.id + '">' +
       rowIcon('in') +
-      '<span class="tx"><span class="t">' + esc(x.name) + '</span><span class="s">' +
-        ownerTag(x.owner, false) + catTag('income', x.kind) + '</span></span>' +
+      '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
+        '<span class="s">' + ownerTag(x.owner) + catTag('income', x.kind) + '</span></span>' +
       '<span class="amt pos">+' + num(x.amount) + '</span>' +
     '</button>';
   }
   function fixedRow(x) {
-    return '<div class="row ' + (x.paid ? 'done' : '') + '">' +
-      '<button class="ck ' + (x.paid ? 'on' : '') + '" data-act="paid" data-id="' + x.id + '" aria-label="' + esc(x.name) + ' 납부 완료" aria-pressed="' + x.paid + '">' + ICON.check + '</button>' +
-      '<button class="tx" data-act="edit" data-kind="fixed" data-id="' + x.id + '" style="text-align:left">' +
-        '<span class="t">' + esc(x.name) + '</span>' +
-        '<span class="s">' + catTag('fixed', x.cat) + ownerTag(x.owner, false) + '</span>' +
-      '</button>' +
-      '<button class="amt" data-act="edit" data-kind="fixed" data-id="' + x.id + '">' + num(x.amount) + '</button>' +
-    '</div>';
+    return '<button class="row" data-act="edit" data-kind="fixed" data-id="' + x.id + '">' +
+      rowIcon('card') +
+      '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
+        '<span class="s">' + catTag('fixed', x.cat) + ownerTag(x.owner) + '</span></span>' +
+      '<span class="amt">' + num(x.amount) + '</span>' +
+    '</button>';
   }
 
   function viewIncomeFixed() {
     var m = state.months[ui.month];
     var c = calc(m);
-    var paidN = m.fixed.filter(function (x) { return x.paid; }).length;
-    var paidPct = m.fixed.length ? Math.round(ratio(c.fixedPaid, c.fixed)) : 0;
-    var rest = c.fixed - c.fixedPaid;
     return '<section class="sec">' +
       '<div class="sech"><div><h2>수입</h2><p class="sub">이번 달 합계 ' + won(c.income) + '</p></div>' +
         '<button class="plus" data-act="add" data-kind="income" aria-label="수입 추가">' + ICON.plus + '</button></div>' +
@@ -442,14 +441,12 @@
     '</section>' +
 
     '<section class="sec">' +
-      '<div class="sech"><div><h2>고정비</h2><p class="sub">납부 ' + paidN + '/' + m.fixed.length + ' · ' + won(c.fixedPaid) + ' / ' + won(c.fixed) + '</p></div>' +
+      '<div class="sech"><div><h2>고정비</h2><p class="sub">월 자동이체 합계 ' + won(c.fixed) + '</p></div>' +
         '<button class="plus" data-act="add" data-kind="fixed" aria-label="고정비 추가">' + ICON.plus + '</button></div>' +
       '<div class="card">' +
-        (m.fixed.length ? '<div class="prog"><div class="bar"><i style="width:' + paidPct + '%"></i></div><span class="lbl">' + paidPct + '%</span></div>' : '') +
         (m.fixed.length ? m.fixed.map(fixedRow).join('') : emptyBox('고정비가 비어 있어요', '월세·통신·기본 생활비를 넣어 두세요')) +
-        (m.fixed.length ? '<div class="totalrow"><span>남은 납부</span><b>' + won(rest) + '</b></div>' : '') +
       '</div>' +
-      '<p class="note">기본 생활비도 여기 고정비로 넣어 두세요. 넘긴 만큼만 <b>변동·자산</b> 탭에 <b>생활비 추가</b>로 적습니다.</p>' +
+      '<p class="note">매달 빠져나가는 금액을 적어 두는 곳입니다. 기본 생활비도 여기 고정비로 넣고, 넘긴 만큼만 <b>변동·자산</b> 탭의 <b>생활비 추가</b>로 적습니다.</p>' +
       '<button class="btn ghost block" data-act="copyFixed" style="margin-top:10px">' + ICON.copy + '전월 고정비 불러오기</button>' +
     '</section>';
   }
@@ -458,14 +455,16 @@
   function variableRow(x) {
     return '<button class="row" data-act="edit" data-kind="variable" data-id="' + x.id + '">' +
       rowIcon('bag') +
-      '<span class="tx"><span class="t">' + esc(x.name) + '</span><span class="s">' + catTag('variable', x.cat) + '</span></span>' +
+      '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
+        '<span class="s">' + catTag('variable', x.cat) + '</span></span>' +
       '<span class="amt neg">−' + num(x.amount) + '</span>' +
     '</button>';
   }
   function savingRow(x) {
     return '<button class="row" data-act="edit" data-kind="saving" data-id="' + x.id + '">' +
       rowIcon('bank') +
-      '<span class="tx"><span class="t">' + esc(x.name) + '</span><span class="s">' + catTag('saving', x.kind) + ownerTag(x.owner, false) + '</span></span>' +
+      '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
+        '<span class="s">' + catTag('saving', x.kind) + ownerTag(x.owner) + '</span></span>' +
       '<span class="amt">' + num(x.amount) + '</span>' +
     '</button>';
   }
@@ -816,16 +815,18 @@
         '<textarea class="inp" data-k="' + f.k + '" rows="2" maxlength="80" placeholder="' + esc(f.ph || '') + '">' + esc(value || '') + '</textarea></div>';
     }
     return '<div class="field"><label>' + esc(f.l) + '</label>' +
-      '<input class="inp" data-k="' + f.k + '" inputmode="' + (f.numeric ? 'decimal' : 'text') + '" autocomplete="off" placeholder="' + esc(f.ph || '') + '" value="' + esc(value || '') + '"></div>';
+      '<input class="inp" data-k="' + f.k + '" inputmode="' + (f.numeric ? 'decimal' : 'text') + '"' +
+      (f.max ? ' maxlength="' + f.max + '"' : '') + ' autocomplete="off" placeholder="' + esc(f.ph || '') + '" value="' + esc(value || '') + '"></div>';
   }
 
   var ITEM_CONF = {
     income: {
       title: '수입 추가', editTitle: '수입 수정', sub: '이번 달 들어온 돈', list: 'incomes', local: true,
-      defaults: function () { return { name: '', amount: 0, owner: 'me', kind: 'salary' }; },
+      defaults: function () { return { name: '', amount: 0, owner: 'me', kind: 'salary', memo: '' }; },
       fields: [
         { k: 'name', l: '이름', t: 'text', ph: '예: 성원 월급' },
         { k: 'amount', l: '금액', t: 'money' },
+        { k: 'memo', l: '세부 내역 (선택)', t: 'text', ph: '예: 25일 입금 · 플랩풋볼', max: 40 },
         { k: 'owner', l: '대상', t: 'pick', opts: OWNER_OPTS },
         { k: 'kind', l: '종류', t: 'pick', opts: optsOf('income') }
       ],
@@ -833,10 +834,11 @@
     },
     fixed: {
       title: '고정비 추가', editTitle: '고정비 수정', sub: '매달 나가는 돈', list: 'fixed', local: true,
-      defaults: function () { return { name: '', amount: 0, cat: 'housing', owner: 'joint', paid: false }; },
+      defaults: function () { return { name: '', amount: 0, cat: 'housing', owner: 'joint', memo: '' }; },
       fields: [
         { k: 'name', l: '이름', t: 'text', ph: '예: 월세' },
         { k: 'amount', l: '금액', t: 'money' },
+        { k: 'memo', l: '세부 내역 (선택)', t: 'text', ph: '예: 우리은행 계좌로 자동이체', max: 40 },
         { k: 'cat', l: '분류', t: 'pick', opts: optsOf('fixed') },
         { k: 'owner', l: '담당', t: 'pick', opts: OWNER_OPTS }
       ],
@@ -844,20 +846,22 @@
     },
     variable: {
       title: '변동비 추가', editTitle: '변동비 수정', sub: '생활비를 넘긴 만큼 · 비정기 지출', list: 'variable', local: true,
-      defaults: function () { return { name: '', amount: 0, cat: 'living' }; },
+      defaults: function () { return { name: '', amount: 0, cat: 'living', memo: '' }; },
       fields: [
         { k: 'name', l: '내용', t: 'text', ph: '예: 외식·배달' },
         { k: 'amount', l: '금액', t: 'money' },
+        { k: 'memo', l: '세부 내역 (선택)', t: 'text', ph: '예: 카드 결제 · 이마트', max: 40 },
         { k: 'cat', l: '분류', t: 'pick', opts: optsOf('variable') }
       ],
       needName: true, needAmount: 'amount'
     },
     saving: {
       title: '저축·투자 추가', editTitle: '저축·투자 수정', sub: '모으는 돈', list: 'savings', local: true,
-      defaults: function () { return { name: '', amount: 0, kind: 'save', owner: 'joint' }; },
+      defaults: function () { return { name: '', amount: 0, kind: 'save', owner: 'joint', memo: '' }; },
       fields: [
         { k: 'name', l: '이름', t: 'text', ph: '예: 적금' },
         { k: 'amount', l: '금액', t: 'money' },
+        { k: 'memo', l: '세부 내역 (선택)', t: 'text', ph: '예: 우리은행 적금 · 매달 5일', max: 40 },
         { k: 'kind', l: '종류', t: 'pick', opts: optsOf('saving') },
         { k: 'owner', l: '대상', t: 'pick', opts: OWNER_OPTS }
       ],
@@ -1036,7 +1040,7 @@
     var added = 0;
     src.fixed.forEach(function (x) {
       if (have[x.name]) return;
-      m.fixed.push({ id: uid(), name: x.name, amount: x.amount, cat: x.cat, owner: x.owner, paid: false, createdAt: Date.now() });
+      m.fixed.push({ id: uid(), name: x.name, amount: x.amount, cat: x.cat, owner: x.owner, memo: x.memo || '', createdAt: Date.now() });
       added++;
     });
     if (!added) { toast('이미 이번 달 고정비가 모두 있어요'); return; }
@@ -1072,15 +1076,6 @@
         $$('.chip[data-key="' + key + '"]', el.sheet).forEach(function (c) {
           c.classList.toggle('on', c.getAttribute('data-val') === val);
         });
-        return;
-      }
-      case 'paid': {
-        var m = ensureMonth(ui.month);
-        var it = m.fixed.filter(function (x) { return x.id === target.getAttribute('data-id'); })[0];
-        if (!it) return;
-        it.paid = !it.paid;
-        touch(); save(); paint();
-        toast(it.name + (it.paid ? ' 납부 완료' : ' 납부 취소'));
         return;
       }
       case 'saveItem': saveItem(); return;
