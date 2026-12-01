@@ -1,5 +1,5 @@
 /* ==========================================================================
-   우리 가계부 v1.0.0
+   SSpay v1.0.1
    부부 공유 월간 현금흐름·자산 관리 가계부
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
@@ -82,7 +82,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '1.0.1';
   var state = null;
   var ui = { tab: 'home', month: todayKey(), form: null };
 
@@ -624,8 +624,8 @@
     var cur = ui.month === todayKey();
     el.hdr.innerHTML =
       '<div class="hdr-top">' +
-        '<div class="mark">' + ICON.bars + '</div>' +
-        '<div class="brand"><h1>우리 가계부</h1><p>둘이 함께 쓰는 돈</p></div>' +
+        '<img class="mark" src="./assets/budget-mark.png?v=2" alt="SSpay" width="32" height="32" decoding="async">' +
+        '<div class="brand"><h1>SSpay</h1><p>둘이 함께 쓰는 돈</p></div>' +
         '<button class="gear" data-act="settings" aria-label="설정">' + ICON.tune + '</button>' +
       '</div>' +
       '<div class="monthbar">' +
@@ -685,6 +685,7 @@
     ui.form = null;
     ui.sheetMeta = null;
     delArmed = false;
+    restoreArmed = 0;
     authBusy = false;
   }
   function sheetHead(title, sub) {
@@ -951,9 +952,12 @@
         '<div class="set-sec"><h4>계정</h4><div class="set-card">' + account + '</div></div>' +
         '<div class="set-sec"><h4>데이터</h4><div class="set-card" style="padding:12px">' +
           '<button class="danger-link" data-act="clearSample">예시 데이터 비우기<span>샘플을 지우고 빈 가계부로 시작해요</span></button>' +
-          '<p class="hint">기록은 이 기기에 저장되고, 로그인하면 클라우드에도 함께 저장돼요.</p>' +
+          '<button class="danger-link" data-act="restoreSample" style="margin-top:8px">예시 데이터 다시 넣기<span>' +
+            (state.meta.sample ? '지금 예시 데이터를 처음 상태로 되돌려요' : '지금 기록을 지우고 예시 데이터를 처음 상태로 넣어요') +
+          '</span></button>' +
+          '<p class="hint">기록은 이 기기에 저장되고, 로그인하면 클라우드에도 함께 저장돼요. 예시 데이터는 둘의 가계부에 올라가지 않아요.</p>' +
         '</div></div>' +
-        '<p class="about">우리 가계부 v' + APP_VERSION + ' · 부부 공유 가계부</p>' +
+        '<p class="about">SSpay v' + APP_VERSION + ' · 부부 공유 가계부</p>' +
       '</div>',
       { type: 'settings' }
     );
@@ -962,6 +966,7 @@
   /* ── 이벤트 ───────────────────────────────────────────────────────────── */
   var delArmed = false;
   var clearArmed = 0;
+  var restoreArmed = 0;
   var authBusy = false;
 
   function moveMonth(delta) {
@@ -1068,6 +1073,7 @@
         clearIt();
         return;
       }
+      case 'restoreSample': restoreSample(); return;
       case 'syncNow': Cloud.syncNow(); return;
       case 'logout': doLogout(); return;
       case 'loginGoogle': doGoogle(); return;
@@ -1075,6 +1081,56 @@
       case 'signupEmail': doEmail('signup'); return;
       default: return;
     }
+  }
+
+  /* 예시 데이터 다시 넣기 — 지금 기록을 덮을 수 있으니 두 번 눌러 확인한다 */
+  function isEmptyLedger() {
+    var net = state.net || {};
+    if (arr(net.debts).length || arr(net.assets).length) return false;
+    var keys = Object.keys(state.months || {});
+    for (var i = 0; i < keys.length; i++) {
+      var m = state.months[keys[i]];
+      if (!m) continue;
+      if (Number(m.budget) || m.memo) return false;
+      if (m.incomes.length || m.fixed.length || m.living.length || m.variable.length || m.savings.length) return false;
+    }
+    return true;
+  }
+
+  function applySample() {
+    state = seedState();
+    ui.tab = 'home';
+    ui.month = todayKey();
+    ensureMonth(ui.month);
+    saveLocal();
+    paint({ top: 0 });
+    closeSheet();
+    toast('예시 데이터를 다시 넣었어요');
+  }
+
+  function restoreSample() {
+    if (!state.meta.sample && !isEmptyLedger()) {
+      if (Date.now() - restoreArmed > 3000) {
+        restoreArmed = Date.now();
+        toast('한 번 더 누르면 지금 기록이 예시 데이터로 바뀌어요');
+        return;
+      }
+    }
+    restoreArmed = 0;
+    if (Cloud.user) {
+      // 둘의 가계부에 이미 기록이 있으면 예시 데이터로 덮지 않는다.
+      Cloud.pullRemote().then(function (had) {
+        if (had && !isEmptyLedger()) {
+          toast('둘의 가계부에 기록이 있어서 예시 데이터를 넣지 않았어요');
+          return;
+        }
+        applySample();
+      }).catch(function () {
+        toast('가계부를 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요');
+      });
+      return;
+    }
+    applySample();
   }
 
   function deleteCurrent() {

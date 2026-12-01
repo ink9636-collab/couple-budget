@@ -1,5 +1,5 @@
 /* ==========================================================================
-   우리 가계부 — v1.0.0
+   SSpay — v1.0.1
    Plab(fitlog v5) 디자인 시스템: 순백 카드 · 미색 바탕 · 1px 헤어라인 ·
    딥 네이비/블랙 · 라임 포인트 · Pretendard Variable
    ========================================================================== */
@@ -76,16 +76,13 @@ h1,h2,h3,p{margin:0}
 /* ── 헤더 ───────────────────────────────────────────────────────────────── */
 .hdr{
   flex:none;position:relative;z-index:30;
-  padding:calc(8px + var(--sat)) 16px 0;
+  padding:max(26px, calc(12px + var(--sat))) 16px 0;
   background:var(--bg);
 }
-.hdr-top{display:flex;align-items:center;gap:10px;padding:4px 0 12px}
+.hdr-top{display:flex;align-items:center;gap:10px;padding:2px 0 12px}
 .mark{
-  flex:none;width:36px;height:36px;border-radius:12px;
-  background:var(--brand);color:var(--lime);
-  display:grid;place-items:center;
-  font-size:16px;font-weight:800;letter-spacing:0;
-  font-variant-numeric:tabular-nums;
+  flex:none;width:auto;height:30px;border-radius:0;
+  background:transparent;object-fit:contain;
 }
 .brand{min-width:0;flex:1}
 .brand h1{font-size:19px;font-weight:800;letter-spacing:-.035em;line-height:1.12}
