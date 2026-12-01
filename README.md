@@ -1,6 +1,6 @@
 # SSpay (couple-budget)
 
-성원 님과 소영 님이 함께 쓰는 **월간 현금흐름·자산 관리 가계부** PWA. v1.1.6.
+성원 님과 소영 님이 함께 쓰는 **월간 현금흐름·자산 관리 가계부** PWA. v1.1.7.
 
 - 순수 HTML/CSS/JS 단일 화면 (프레임워크 없음, 빌드 없음)
 - 로그인 전에는 `localStorage`에, 로그인하면 Firebase Firestore `budgets/couple-main`에 저장
@@ -207,7 +207,29 @@ iOS Safari는 ITP 때문에 `signInWithRedirect`로 돌아오면 로그인 세�
 - 목록 행에는 **`회수·매도`** 배지(주황)와 **`+400,000`** 처럼 `+`가 붙은 금액으로 표시한다. 연결한 자산의 **연결된 월별 내역**에서도 `저축·투자 · 회수·매도 · 적금` / `−1,200,000원` / `잔액 −` 로 입금(+)과 구분된다.
 - 수정은 차액만(400,000 → 300,000이면 결혼통장 +100,000 원복), 구분을 회수 → 입금으로 바꾸면 방향이 뒤집히고, 삭제하면 저장 때 움직인 만큼 되돌린다.
 
-## 검증 (2026-12-01 · v1.1.6)
+## 하단 탭바 (v1.1.7)
+
+탭이 정렬되지 않고 활성 표시(가로 알약)가 아이콘과 어긋나 보인다는 지적에 따라 탭바를 다시 맞췄다.
+
+- 활성 표시: `48×27` 알약(`border-radius:999px`) → **`30×30` 정사각 라운드**(`border-radius:10px`).
+- 정렬: `.tab`에 `--sq`(30) · `--ico`(20) · `--sq-top`(3)을 두고, 사각은 `top:var(--sq-top)`, 아이콘은 `margin:calc((var(--sq) - var(--ico))/2)`로 배치해 **사각 중심과 아이콘 중심이 항상 같은 값**에서 나온다(실측 오차 0px). 아이콘은 22 → 20px로 사각 안에 맞추고 `justify-content:flex-start`로 위에서부터 쌓아 아이콘·글자 위가 네 탭 모두 같은 줄에 온다.
+- 탭바 내려앉히기: `--tab-h` `78px` → `60px`, 탭바 패딩 `8px 6px max(10px,sab)` → `4px 8px max(6px,sab)`, 탭 높이 56 유지.
+  - 브라우저(390×844, sab 0): 탭바 높이 78 → 67px, 탭바 윗선 766 → 777, 아이콘 782.4 → 790, 글자 808.4 → 819, 글자 아래 여백 20.4 → 9.8px
+  - 아이폰 홈 화면(sab 34): 탭바 높이 112 → 95px, 탭바 윗선 732 → 749, 아이콘 748.4 → 762, 글자 774.4 → 791, 글자 아래 여백 54.4 → 37.8px (기존 min-height 여백이 남던 부분 제거)
+- 토스트는 `--tab-h + 18px` 기준이라 함께 내려왔다(탭바 위 11px).
+
+## 검증 (2026-12-01 · v1.1.7)
+
+- esprima로 `app.js`·`sw.js` 문법 검증 통과(this 환경에 node 없음), `manifest.webmanifest` JSON 유효
+- 로컬 Playwright(iPhone UA 390×844, `work/pwlibs` 재사용) 측정 — `work/couple-budget-test/tab177_verify.py`
+  - 네 탭(`홈` · `수입·고정` · `변동·자산` · `분석`) 모두 활성 상태에서 아이콘 top·height 편차 0px, 글자 top 편차 0px, 활성 사각 중심 − 아이콘 중심 `dx 0 · dy 0`, 사각 30×30(`border-radius 10px`), 사각 안 아이콘 위·아래 여백 각 5px, 사각 아래→글자 4px
+  - 픽셀 검사: 네 탭 글자 잉크 행 44.5~53.5px 동일(1x)
+  - 반응형: 390×844(sab 0·34) · 375×667 · 320×568 · 430×932(sab 34) 모두 아이콘·글자 편차 0, 라벨 잘림 없음, 가로 넘침 없음
+- 스모크 23건 전부 통과 — `work/couple-budget-test/tab177_smoke.py` (탭 전환·`aria-current`·정사각 10px·설정 `SSpay v1.1.7`·캐시 `couple-budget-v1.1.7`·shell `?v=10` 8건·자산 200·콘솔·페이지 에러 0)
+- 라이브(`https://ink9636-collab.github.io/couple-budget/?v=10`, commit `c22c3ff`): Pages `built`, `app.js`·`styles.css`·`sw.js`·`index.html`·`manifest.webmanifest` sha1 로컬과 전부 일치, 네 탭 실측 오차 0px, 설정 하단 `SSpay v1.1.7`, 콘솔·페이지 에러 0건 — `work/couple-budget-test/tab177_live.py`
+- 스크린샷: `downloads/SSpay-v117-tabbar-home.png`, `downloads/SSpay-v117-tabbar-assets.png`(390×844, 라이브 캡처), `downloads/SSpay-v117-tabbar-income.png`, `downloads/SSpay-v117-tabbar-analysis.png`, `downloads/SSpay-v117-settings.png`
+
+## 예전 검증 (2026-12-01 · v1.1.6)
 
 - esprima로 `app.js`·`sw.js` 문법 검증 통과(this 환경에 node 없음), `manifest.webmanifest` JSON 유효
 - Playwright(iPhone UA 390×844) 검증 88건 전부 통과 — `work/sspay-v116-test/test_v116.py`
