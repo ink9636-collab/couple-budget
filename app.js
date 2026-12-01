@@ -111,7 +111,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.6';
+  var APP_VERSION = '1.1.7';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   /* v1.1.4: 홈 순자산 카드의 `대출 포함` 토글. 끄면(기본) 대출을 빼고 총 자산만 보여 준다. */

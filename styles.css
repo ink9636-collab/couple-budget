@@ -39,7 +39,7 @@
   --r-lg:20px;
   --r-md:16px;
   --r-sm:12px;
-  --tab-h:78px;
+  --tab-h:60px;
   --sat:env(safe-area-inset-top,0px);
   --sab:env(safe-area-inset-bottom,0px);
 }
@@ -338,29 +338,34 @@ h1,h2,h3,p{margin:0}
 }
 
 /* ── 하단 탭바 ───────────────────────────────────────────────────────────── */
+/* 활성 표시는 가로 알약 대신 정사각 라운드(--sq). 아이콘은 사각 안에서 정확히 가운데
+   ((사각 − 아이콘)/2만큼 위아래 여백)라 사각 중심과 아이콘 중심이 항상 같다.
+   탭 높이 56 = 위 3 + 사각 30 + 간격 4 + 글자 15.2 + 아래 3.8 */
 .tabbar{
   flex:none;position:relative;z-index:60;
   display:grid;grid-template-columns:repeat(4,1fr);
-  padding:8px 6px max(10px,var(--sab));
+  padding:4px 8px max(6px,var(--sab));
   min-height:calc(var(--tab-h) + var(--sab));
   background:var(--surface);border-top:1px solid var(--line);
   touch-action:manipulation;
 }
 .tab{
-  position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
-  height:56px;color:var(--muted);
+  --sq:30px;--ico:20px;--sq-top:3px;
+  position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;
+  height:56px;padding-top:var(--sq-top);color:var(--muted);
   -webkit-user-select:none;user-select:none;
 }
 .tab svg{
-  position:relative;z-index:1;width:22px;height:22px;
+  position:relative;z-index:1;flex:none;width:var(--ico);height:var(--ico);
+  margin:calc((var(--sq) - var(--ico)) / 2) 0;
   fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;
   transition:stroke .15s ease,transform .15s ease;
 }
 .tab span{position:relative;z-index:1;font-size:10.5px;font-weight:700;letter-spacing:-.015em;white-space:nowrap}
 .tab.on{color:var(--brand)}
 .tab.on::before{
-  content:"";position:absolute;top:2px;left:50%;transform:translateX(-50%);
-  width:48px;height:27px;border-radius:999px;background:var(--brand);
+  content:"";position:absolute;top:var(--sq-top);left:50%;transform:translateX(-50%);
+  width:var(--sq);height:var(--sq);border-radius:10px;background:var(--brand);
 }
 .tab.on svg{stroke:var(--lime);stroke-width:2.05}
 .tab.on span{font-weight:800;color:var(--brand)}
