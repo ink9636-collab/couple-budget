@@ -85,7 +85,7 @@
   var OWNER = { me: '성원', wife: '소영', joint: '공동' };
   var OWNER_OPTS = [{ v: 'me', l: '성원' }, { v: 'wife', l: '소영' }, { v: 'joint', l: '공동' }];
   var CATS = {
-    income: { salary: '급여', extra: '부수입', etc: '기타' },
+    income: { salary: '급여', extra: '부수입', carry: '이월금', etc: '기타' },
     fixed: { living: '생활비', housing: '주거', util: '관리비', telecom: '통신', sub: '구독', insurance: '보험', loan: '대출 상환', etc: '기타' },
     /* v1.1.0에서 생활비 탭은 없어졌지만, 예전 기록 라벨을 읽기 위해 남겨 둔다. */
     living: { food: '식비', util: '관리비', medical: '병원비', transit: '교통', supply: '생활용품', etc: '기타' },
@@ -99,7 +99,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.4';
+  var APP_VERSION = '1.1.5';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   /* v1.1.4: 홈 순자산 카드의 `대출 포함` 토글. 끄면(기본) 대출을 빼고 총 자산만 보여 준다. */
@@ -208,7 +208,14 @@
   /* ── 계산 ─────────────────────────────────────────────────────────────── */
   function calc(m) {
     m = m || emptyMonth();
-    var income = sumBy(m.incomes, 'amount');
+    /* v1.1.5: 이월금(kind 'carry')은 이번 달 번 돈이 아니라 지난달에서 넘어온 돈이다.
+       그래서 수입 통계(수입 합계·저축률·4대 축·분석)에서는 빼고, `남은 돈`에만 더한다. */
+    var income = 0, carry = 0;
+    (m.incomes || []).forEach(function (x) {
+      var v = Number(x.amount) || 0;
+      if (x.kind === 'carry') carry += v;
+      else income += v;
+    });
     var fixed = sumBy(m.fixed, 'amount');
     var variable = sumBy(m.variable, 'amount');
     var saving = sumBy(m.savings, 'amount');
@@ -218,7 +225,8 @@
     return {
       income: income, fixed: fixed,
       variable: variable, saving: saving, livingExtra: livingExtra,
-      spend: spend, outflow: outflow, left: income - outflow,
+      carry: carry,
+      spend: spend, outflow: outflow, left: income + carry - outflow,
       saveRate: income > 0 ? (saving / income) * 100 : 0,
       spendRate: income > 0 ? (spend / income) * 100 : 0
     };
@@ -275,10 +283,59 @@
     return a ? (a.name || '이름 없음') : '';
   }
 
+  /* v1.1.5: 주 계좌(결혼통장) — 급여는 +, 고정비·변동비·저축은 − 로 잔액이 따라 움직인다.
+     `net.mainAssetId`를 정한 적이 없으면 이름에 '결혼통장'이 들어간 첫 자산을 주 계좌로 본다.
+     `mainAssetId: ''`는 사용자가 연동을 꺼 둔 상태다. */
+  function mainAsset() {
+    var assets = arr(state.net.assets);
+    var id = state.net.mainAssetId;
+    if (typeof id === 'string') {
+      if (!id) return null;
+      return assets.filter(function (a) { return a.id === id; })[0] || null;
+    }
+    return assets.filter(function (a) { return String(a.name || '').indexOf('결혼통장') >= 0; })[0] || null;
+  }
+  function mainAssetId() { var a = mainAsset(); return a ? a.id : ''; }
+  function isMainAsset(id) { return !!id && id === mainAssetId(); }
+  /* 항목 하나가 자산 잔액에 미치는 금액(부호 포함).
+     수입은 주 계좌 +, 고정비·변동비·저축은 주 계좌 −, 저축에 연결한 자산은 +.
+     이월금(kind 'carry')은 이미 통장에 있던 돈이라 주 계좌를 움직이지 않는다. */
+  function itemAssetDelta(kind, x, mainId) {
+    var out = {};
+    if (!x) return out;
+    var amt = Number(x.amount) || 0;
+    if (!amt) return out;
+    if (kind === 'income') {
+      if (x.kind !== 'carry' && mainId) out[mainId] = amt;
+    } else if (kind === 'fixed' || kind === 'variable') {
+      if (mainId) out[mainId] = -amt;
+    } else if (kind === 'saving') {
+      if (mainId) out[mainId] = -amt;
+      var t = String(x.targetAssetId || '');
+      if (t) out[t] = (out[t] || 0) + amt;   /* 주 계좌와 같으면 서로 상쇄된다 */
+    }
+    return out;
+  }
+  /* 저장 전·후의 영향을 비교해 달라진 만큼만 자산 잔액에 적용한다. */
+  function applyAssetDeltas(before, after) {
+    var ids = Object.keys(before || {});
+    Object.keys(after || {}).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    var touched = [];
+    ids.forEach(function (id) {
+      var d = ((after || {})[id] || 0) - ((before || {})[id] || 0);
+      if (!d) return;
+      var a = arr(state.net.assets).filter(function (x) { return x.id === id; })[0];
+      if (!a) return;
+      a.amount = Math.max(0, (Number(a.amount) || 0) + d);
+      touched.push(a.name || '자산');
+    });
+    return touched;
+  }
+
   function monthSummary(key) {
     var m = state.months[key];
     var c = calc(m || emptyMonth());
-    return { key: key, calc: c, filled: !!(c.income || c.fixed || c.variable || c.saving) };
+    return { key: key, calc: c, filled: !!(c.income || c.carry || c.fixed || c.variable || c.saving) };
   }
 
   /* ── 공통 조각 ────────────────────────────────────────────────────────── */
@@ -301,15 +358,28 @@
   /* ── 뷰: 홈 ───────────────────────────────────────────────────────────── */
   function heroHTML(c) {
     var neg = c.left < 0;
-    var sub = neg
-      ? '쓰고 모은 돈이 수입보다 ' + won(-c.left) + ' 많아요'
-      : (c.income > 0 ? '수입의 ' + pctText(c.left, c.income) + '가 남았어요' : '이번 달 수입을 넣어 주세요');
+    var carries = c.carry > 0;
+    var basis = c.income + (c.carry || 0);
+    /* v1.1.5: 이월금이 있으면 `수입의 N%`가 아니라 이월금까지 합친 돈을 기준으로 보여 준다. */
+    var sub;
+    if (neg) {
+      sub = carries
+        ? '이월금까지 써도 ' + won(-c.left) + '만큼 모자라요'
+        : '쓰고 모은 돈이 수입보다 ' + won(-c.left) + ' 많아요';
+    } else if (c.income > 0) {
+      sub = (carries ? '이월 포함 수입의 ' : '수입의 ') + pctText(c.left, carries ? basis : c.income) + '가 남았어요';
+    } else if (carries) {
+      sub = '이월 ' + won(c.carry) + ' 포함 기준';
+    } else {
+      sub = '이번 달 수입을 넣어 주세요';
+    }
     return '<section class="hero">' +
       '<div class="hero-k">' + monthLabel(ui.month) + ' 남은 돈</div>' +
       '<div class="hero-amt' + (neg ? ' neg' : '') + '"><b>' + num(c.left) + '</b><span>원</span></div>' +
       '<div class="hero-sub">' + sub + '</div>' +
       '<div class="hero-row">' +
-        '<div class="c"><div class="k">수입</div><div class="v">' + num(c.income) + '</div></div>' +
+        '<div class="c"><div class="k">수입</div><div class="v">' + num(c.income) + '</div>' +
+          (carries ? '<div class="k2">이월 ' + won(c.carry) + '</div>' : '') + '</div>' +
         '<div class="c"><div class="k">지출</div><div class="v">' + num(c.spend) + '</div></div>' +
         '<div class="c"><div class="k">저축률</div><div class="v lime">' + (c.income > 0 ? c.saveRate.toFixed(1) : '0') + '%</div></div>' +
       '</div>' +
@@ -333,7 +403,8 @@
       '</div>';
     }).join('');
     return '<section class="sec"><div class="card">' +
-      '<div class="chead"><div><h2>4대 축</h2><p class="sub">수입 대비 비중 · 남은 돈 = 수입 − 고정비 − 변동비 − 저축</p></div></div>' +
+      '<div class="chead"><div><h2>4대 축</h2><p class="sub">수입 대비 비중 · 남은 돈 = ' +
+        (c.carry > 0 ? '수입 + 이월금' : '수입') + ' − 고정비 − 변동비 − 저축</p></div></div>' +
       rows + '</div></section>';
   }
 
@@ -389,7 +460,7 @@
     var m = state.months[ui.month];
     var c = calc(m);
     var net = netTotals();
-    var blank = !c.income && !c.fixed && !c.variable && !c.saving &&
+    var blank = !c.income && !c.carry && !c.fixed && !c.variable && !c.saving &&
       !state.net.debts.length && !state.net.assets.length;
     if (blank) return heroHTML(c) + startCardHTML();
     return heroHTML(c) +
@@ -420,7 +491,8 @@
     var m = state.months[ui.month];
     var c = calc(m);
     return '<section class="sec">' +
-      '<div class="sech"><div><h2>수입</h2><p class="sub">이번 달 합계 ' + won(c.income) + '</p></div>' +
+      '<div class="sech"><div><h2>수입</h2><p class="sub">이번 달 합계 ' + won(c.income) +
+        (c.carry > 0 ? '<em class="carrynote">이월 ' + won(c.carry) + '</em>' : '') + '</p></div>' +
         '<button class="plus" data-act="add" data-kind="income" aria-label="수입 추가">' + ICON.plus + '</button></div>' +
       '<div class="card">' + (m.incomes.length ? m.incomes.map(incomeRow).join('') : emptyBox('아직 수입이 없어요', '월급·부수입을 추가해 보세요')) + '</div>' +
     '</section>' +
@@ -617,9 +689,13 @@
         cell('수입', num(c.income), delta(c.income, hasPrev ? pc.income : 0)) +
         cell('지출', num(c.spend), delta(c.spend, hasPrev ? pc.spend : 0)) +
         cell('저축·투자', num(c.saving), c.income > 0 ? '저축률 ' + c.saveRate.toFixed(1) + '%' : '이번 달 수입을 넣어 주세요') +
-        cell('남은 돈', num(c.left), c.income > 0 ? '수입의 ' + pctText(c.left, c.income) : '수입 − 지출 − 저축', c.left < 0 ? 'neg' : '') +
+        cell('남은 돈', num(c.left),
+          c.carry > 0
+            ? ((c.income > 0 ? '이월 포함 수입의 ' + pctText(c.left, c.income + c.carry) : '이월 ' + won(c.carry) + ' 포함'))
+            : (c.income > 0 ? '수입의 ' + pctText(c.left, c.income) : '수입 − 지출 − 저축'),
+          c.left < 0 ? 'neg' : '') +
       '</div>' +
-      '<p class="note">남은 돈 = 수입 − (고정비 + 변동비 + 저축·투자)</p>' +
+      '<p class="note">남은 돈 = ' + (c.carry > 0 ? '수입 + 이월금' : '수입') + ' − (고정비 + 변동비 + 저축·투자)</p>' +
     '</div></section>';
   }
 
@@ -736,7 +812,7 @@
     var cur = ui.month === todayKey();
     el.hdr.innerHTML =
       '<div class="hdr-top">' +
-        '<img class="mark" src="./assets/budget-mark.png?v=5" alt="SSpay" width="32" height="32" decoding="async">' +
+        '<img class="mark" src="./assets/budget-mark.png?v=8" alt="SSpay" width="32" height="32" decoding="async">' +
         '<div class="brand"><h1>SSpay</h1><p>둘이 함께 쓰는 돈</p></div>' +
         '<button class="gear" data-act="settings" aria-label="설정">' + ICON.tune + '</button>' +
       '</div>' +
@@ -906,6 +982,12 @@
     k: 'principal', l: '투자금 (선택)', t: 'money',
     hint: '넣은 원금을 적어 두면 지금 금액과 비교해 수익률을 계산해요'
   };
+  /* v1.1.5: 주 계좌 지정 — 이 자산을 급여·지출에 연동할지 고른다. */
+  var ASSET_MAIN_FIELD = {
+    k: 'isMain', l: '주 계좌 (수입·지출 자동 연동)', t: 'pick',
+    opts: [{ v: 'on', l: '주 계좌로 사용' }, { v: '', l: '연동 안 함' }],
+    hint: '주 계좌로 두면 급여·부수입은 +, 고정비·변동비·저축·투자는 − 로 잔액이 함께 움직여요'
+  };
   /* '연결할 자산' 칩: 연결 안 함 + 지금 등록된 자산 */
   function assetLinkOpts() {
     var opts = [{ v: '', l: '연결 안 함' }];
@@ -932,6 +1014,7 @@
       }
       out.push(f);
     });
+    out.push(ASSET_MAIN_FIELD);
     return out;
   }
 
@@ -944,13 +1027,17 @@
     var list = storeFor(conf)[conf.list];
     var cur = id ? list.filter(function (x) { return x.id === id; })[0] : null;
     var v = cur ? Object.assign({}, cur) : conf.defaults();
+    /* v1.1.5: 자산 시트에서 주 계좌 여부를 바로 보여 준다(결혼통장은 자동 연결됨으로 표시). */
+    if (kind === 'asset') v.isMain = isMainAsset(cur ? cur.id : null) ? 'on' : '';
     ui.form = { kind: kind, id: id || null, values: v };
     delArmed = false;
 
     var body = fieldsOf(kind, v).map(function (f) { return fieldHTML(f, v[f.k]); }).join('');
+    var main = (kind === 'income' || kind === 'fixed' || kind === 'variable' || kind === 'saving') ? mainAsset() : null;
     openSheet(
       sheetHead(cur ? conf.editTitle : conf.title, cur ? '내용을 고쳐 저장하세요' : conf.sub) +
       '<div class="sheet-body"><div id="formFields">' + body + '</div>' +
+        (main ? '<p class="hint">' + esc('저장하면 ' + (main.name || '주 계좌') + ' 잔액도 함께 바뀌어요') + '</p>' : '') +
         '<p class="err" id="formErr" hidden></p>' +
         '<div class="formbtns">' +
           '<button class="btn ghost" data-act="close">취소</button>' +
@@ -1000,33 +1087,37 @@
       vals.monthly = Number(vals.monthly) || 0;
       vals.rate = String(vals.rate || '').trim();
     }
+    var wantMain = false;
     if (f.kind === 'asset') {
       /* 투자 분류일 때만 투자금을 남긴다. 다른 분류로 바꾸면 0으로 지운다. */
       vals.principal = vals.kind === 'invest' ? Math.max(0, Number(vals.principal) || 0) : 0;
+      /* v1.1.5: 주 계좌 지정은 자산 항목이 아니라 state.net.mainAssetId에 저장한다. */
+      wantMain = vals.isMain === 'on' || vals.isMain === true;
+      delete vals.isMain;
     }
     var store = storeFor(conf);
     var list = store[conf.list];
     var before = f.id ? list.filter(function (x) { return x.id === f.id; })[0] : null;
     if (f.id && !before) { closeSheet(); return; }
-    var linked = false;
-    if (f.kind === 'saving') {
-      /* v1.1.2: 연결한 자산에는 이 저축·투자의 차액만큼 잔액을 더하거나 뺀다. */
-      vals.targetAssetId = String(vals.targetAssetId || '');
-      var prevId = before ? String(before.targetAssetId || '') : '';
-      var prevAmount = before ? (Number(before.amount) || 0) : 0;
-      var nextAmount = Number(vals.amount) || 0;
-      if (prevId && prevId !== vals.targetAssetId) {
-        if (shiftAsset(prevId, -prevAmount)) linked = true;
-      }
-      if (vals.targetAssetId) {
-        var delta = vals.targetAssetId === prevId ? nextAmount - prevAmount : nextAmount;
-        if (shiftAsset(vals.targetAssetId, delta)) linked = true;
-      }
-    }
+    /* v1.1.5: 저장 전·후의 자산 영향을 비교해 차액만 반영한다(주 계좌 ±, 연결 자산 ±). */
+    var mainId = mainAssetId();
+    var skip = (f.kind === 'asset' || f.kind === 'debt');
+    var nextId = f.id || uid();
+    var beforeEffects = skip ? {} : itemAssetDelta(f.kind, before, mainId);
+    var afterEffects = skip ? {} : itemAssetDelta(f.kind, Object.assign({ id: nextId }, vals), mainId);
     if (before) Object.assign(before, vals);
-    else list.push(Object.assign({ id: uid(), createdAt: Date.now() }, vals));
+    else list.push(Object.assign({ id: nextId, createdAt: Date.now() }, vals));
+    var touched = applyAssetDeltas(beforeEffects, afterEffects);
+    if (f.kind === 'asset') {
+      /* 자동 매칭으로 주 계좌가 된 자산을 해제하면 ''(= 연동 안 함)로 확정한다. */
+      var wasMain = isMainAsset(nextId);
+      if (wantMain) state.net.mainAssetId = nextId;
+      else if (wasMain || state.net.mainAssetId === nextId) state.net.mainAssetId = '';
+    }
     touch(); save(); paint(); closeSheet();
-    toast(linked ? '자산 잔액에도 함께 반영했어요' : (f.id ? '수정했어요' : '추가했어요'));
+    var msg = f.id ? '수정했어요' : '추가했어요';
+    if (touched.length) msg += ' · ' + touched.join('·') + ' 잔액도 함께 바뀌었어요';
+    toast(msg);
   }
 
   /* ── 설정 시트 ────────────────────────────────────────────────────────── */
@@ -1200,13 +1291,14 @@
     var conf = ITEM_CONF[f.kind];
     var store = storeFor(conf);
     var removed = store[conf.list].filter(function (x) { return x.id === f.id; })[0];
-    var linked = false;
-    if (f.kind === 'saving' && removed && removed.targetAssetId) {
-      if (shiftAsset(removed.targetAssetId, -(Number(removed.amount) || 0))) linked = true;
-    }
+    /* v1.1.5: 저장 때와 반대로, 이 항목이 움직였던 자산 잔액을 되돌린다. */
+    var touched = (removed && f.kind !== 'asset' && f.kind !== 'debt')
+      ? applyAssetDeltas(itemAssetDelta(f.kind, removed, mainAssetId()), {})
+      : [];
     store[conf.list] = store[conf.list].filter(function (x) { return x.id !== f.id; });
+    if (f.kind === 'asset' && state.net.mainAssetId === f.id) state.net.mainAssetId = '';
     touch(); save(); paint(); closeSheet();
-    toast(linked ? '삭제했어요 · 자산 잔액도 되돌렸어요' : '삭제했어요');
+    toast(touched.length ? '삭제했어요 · ' + touched.join('·') + ' 잔액도 되돌렸어요' : '삭제했어요');
   }
 
   /* ── 인증 ─────────────────────────────────────────────────────────────── */
