@@ -1,9 +1,11 @@
 /* ==========================================================================
-   SSpay v1.1.2
+   SSpay v1.1.6
    부부 공유 월간 현금흐름·자산 관리 가계부
    - 생활비는 고정비(기본 생활비)에 포함, 넘긴 만큼만 변동비(생활비 추가)에 기록
    - v1.1.1: 고정비 납부 체크·진행률 제거, 항목마다 세부 내역(memo) 한 줄 표시
    - v1.1.2: 투자 자산의 투자금(principal)과 수익률(%) · 분석 탭 투자 수익 요약
+   - v1.1.5: 이월금(carry) · 주 계좌(결혼통장) 자동 ±연동
+   - v1.1.6: 고정비·변동비 ↔ 대출(targetDebtId) 상환·이자 연동, 자산·대출 월별 히스토리
    - 탭: 홈 · 수입·고정 · 변동·자산 · 분석
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
@@ -97,9 +99,19 @@
   function optsOf(kind) { return Object.keys(CATS[kind]).map(function (k) { return { v: k, l: CATS[kind][k] }; }); }
   function ownerLabel(v) { return OWNER[v] || '공동'; }
 
+  /* v1.1.6: 고정비·변동비를 대출에 연결할 때의 반영 방식.
+     principal = 원금 상환(잔액 −) · interest_add = 마통 이자(잔액 +) · interest_only = 일반 이자(잔액 유지·기록만) */
+  var DEBT_EFFECT = {
+    principal: { l: '원금 상환 (잔액 −)', short: '원금 상환' },
+    interest_add: { l: '마통 이자 (잔액 +)', short: '이자+' },
+    interest_only: { l: '일반 이자 (잔액 유지)', short: '이자' }
+  };
+  function debtEffectLabel(v) { return (DEBT_EFFECT[v] || DEBT_EFFECT.principal).l; }
+  function debtEffectShort(v) { return (DEBT_EFFECT[v] || DEBT_EFFECT.principal).short; }
+
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.5';
+  var APP_VERSION = '1.1.6';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   /* v1.1.4: 홈 순자산 카드의 `대출 포함` 토글. 끄면(기본) 대출을 빼고 총 자산만 보여 준다. */
@@ -108,6 +120,23 @@
   var el = {};
 
   function arr(v) { return Array.isArray(v) ? v : []; }
+
+  /* v1.1.6: history 배열 방어 보존 — { ym, amount|balance, principal, at } 이고
+     달(ym)마다 마지막 값 하나만 남긴다. 깨진 항목은 버리고 오래된 달부터 정렬한다. */
+  function normHistory(v) {
+    var byYm = {};
+    arr(v).forEach(function (h) {
+      if (!h || typeof h !== 'object') return;
+      var ym = typeof h.ym === 'string' ? h.ym : '';
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+      var e = { ym: ym, at: Number(h.at) || 0 };
+      if ('amount' in h) e.amount = Math.max(0, Number(h.amount) || 0);
+      if ('principal' in h) e.principal = Math.max(0, Number(h.principal) || 0);
+      if ('balance' in h) e.balance = Math.max(0, Number(h.balance) || 0);
+      byYm[ym] = e;
+    });
+    return Object.keys(byYm).sort().map(function (k) { return byYm[k]; });
+  }
 
   function normItem(x) {
     var o = Object.assign({}, x);
@@ -121,6 +150,13 @@
     if ('principal' in o) o.principal = Math.max(0, Number(o.principal) || 0);
     /* v1.1.2: 저축·투자에 연결한 자산 id(없으면 빈 문자열) */
     o.targetAssetId = typeof o.targetAssetId === 'string' ? o.targetAssetId : '';
+    /* v1.1.6: 고정비·변동비에 연결한 대출 id와 반영 방식(원금 상환·마통 이자·일반 이자) */
+    o.targetDebtId = typeof o.targetDebtId === 'string' ? o.targetDebtId : '';
+    o.debtEffect = DEBT_EFFECT[o.debtEffect] ? o.debtEffect : 'principal';
+    /* v1.1.6: 저축·투자의 구분 — deposit(입금·매수, 기본) / withdraw(회수·매도) */
+    o.flow = o.flow === 'withdraw' ? 'withdraw' : 'deposit';
+    /* v1.1.6: 자산·대출의 월별 스냅샷(ym별 마지막 값만 남긴다) */
+    o.history = normHistory(o.history);
     /* v1.1.1: 납부 체크를 화면에서 없앴지만, 예전 저장 데이터의 paid 값은 그대로 보존한다. */
     o.paid = !!o.paid;
     o.createdAt = Number(o.createdAt) || 0;
@@ -218,7 +254,12 @@
     });
     var fixed = sumBy(m.fixed, 'amount');
     var variable = sumBy(m.variable, 'amount');
-    var saving = sumBy(m.savings, 'amount');
+    /* v1.1.6: 저축·투자는 입금·매수(deposit) +, 회수·매도(withdraw) − 로 합산한다.
+       회수한 달은 내보내는 돈이 줄어드는 것이라 `남은 돈`이 그만큼 늘어난다. */
+    var saving = m.savings.reduce(function (s, x) {
+      var v = Number(x.amount) || 0;
+      return s + (x.flow === 'withdraw' ? -v : v);
+    }, 0);
     var livingExtra = m.variable.reduce(function (s, x) { return s + (x.cat === 'living' ? x.amount : 0); }, 0);
     var spend = fixed + variable;
     var outflow = spend + saving;
@@ -283,6 +324,75 @@
     return a ? (a.name || '이름 없음') : '';
   }
 
+  /* v1.1.6: 대출 연결 — 고정비·변동비가 연결한 대출 잔액에 미치는 차액.
+     반환값은 { 대출id: 차액 } 이고, interest_only는 잔액을 움직이지 않아 빈 객체다. */
+  function linkedDebt(id) {
+    if (!id) return null;
+    return arr(state.net.debts).filter(function (d) { return d.id === id; })[0] || null;
+  }
+  function debtName(id) {
+    var d = linkedDebt(id);
+    return d ? (d.name || '이름 없는 대출') : '';
+  }
+  /* '연결할 대출' 칩: 연결 안 함 + 지금 등록된 대출 */
+  function debtLinkOpts() {
+    var opts = [{ v: '', l: '연결 안 함' }];
+    arr(state.net.debts).forEach(function (d) {
+      opts.push({ v: d.id, l: d.name || '이름 없는 대출' });
+    });
+    return opts;
+  }
+  function itemDebtDelta(kind, x) {
+    var out = {};
+    if (!x) return out;
+    if (kind !== 'fixed' && kind !== 'variable') return out;
+    var id = String(x.targetDebtId || '');
+    var amt = Number(x.amount) || 0;
+    if (!id || !amt) return out;
+    if (x.debtEffect === 'interest_add') out[id] = amt;
+    else if (x.debtEffect === 'interest_only') { /* 잔액 유지: 목록에만 기록한다 */ }
+    else out[id] = -amt;
+    return out;
+  }
+  /* 저장 전·후의 대출 영향을 비교해 달라진 만큼만 잔액에 적용한다. */
+  function applyDebtDeltas(before, after) {
+    var ids = Object.keys(before || {});
+    Object.keys(after || {}).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    var touched = [];
+    ids.forEach(function (id) {
+      var d = ((after || {})[id] || 0) - ((before || {})[id] || 0);
+      if (!d) return;
+      var t = arr(state.net.debts).filter(function (x) { return x.id === id; })[0];
+      if (!t) return;
+      t.balance = Math.max(0, (Number(t.balance) || 0) + d);
+      recordSnapshot('debt', t);
+      touched.push(t.name || '대출');
+    });
+    return touched;
+  }
+
+  /* v1.1.6: 자산·대출의 이번 달 스냅샷을 history에 남긴다(같은 달은 최신값으로 갱신). */
+  function recordSnapshot(kind, item, ym) {
+    if (!item) return;
+    var key = String(ym || ui.month || todayKey());
+    if (!/^\d{4}-\d{2}$/.test(key)) key = todayKey();
+    if (!Array.isArray(item.history)) item.history = [];
+    var e = { ym: key, at: Date.now() };
+    if (kind === 'asset') {
+      e.amount = Math.max(0, Number(item.amount) || 0);
+      e.principal = Math.max(0, Number(item.principal) || 0);
+    } else {
+      e.balance = Math.max(0, Number(item.balance) || 0);
+    }
+    var hit = -1;
+    for (var i = 0; i < item.history.length; i++) {
+      if (item.history[i] && item.history[i].ym === key) hit = i;
+    }
+    if (hit >= 0) item.history[hit] = Object.assign({}, item.history[hit], e);
+    else item.history.push(e);
+    item.history.sort(function (a, b) { return a.ym < b.ym ? -1 : (a.ym > b.ym ? 1 : 0); });
+  }
+
   /* v1.1.5: 주 계좌(결혼통장) — 급여는 +, 고정비·변동비·저축은 − 로 잔액이 따라 움직인다.
      `net.mainAssetId`를 정한 적이 없으면 이름에 '결혼통장'이 들어간 첫 자산을 주 계좌로 본다.
      `mainAssetId: ''`는 사용자가 연동을 꺼 둔 상태다. */
@@ -310,9 +420,11 @@
     } else if (kind === 'fixed' || kind === 'variable') {
       if (mainId) out[mainId] = -amt;
     } else if (kind === 'saving') {
-      if (mainId) out[mainId] = -amt;
+      /* v1.1.6: 입금·매수는 주 계좌 −/연결 자산 +, 회수·매도는 그 반대. */
+      var sign = x.flow === 'withdraw' ? 1 : -1;
+      if (mainId) out[mainId] = sign * amt;
       var t = String(x.targetAssetId || '');
-      if (t) out[t] = (out[t] || 0) + amt;   /* 주 계좌와 같으면 서로 상쇄된다 */
+      if (t) out[t] = (out[t] || 0) - sign * amt;   /* 주 계좌와 같으면 서로 상쇄된다 */
     }
     return out;
   }
@@ -327,6 +439,9 @@
       var a = arr(state.net.assets).filter(function (x) { return x.id === id; })[0];
       if (!a) return;
       a.amount = Math.max(0, (Number(a.amount) || 0) + d);
+      /* v1.1.6: 투자 자산(투자금 > 0)은 입금·매수/회수·매도만큼 투자금도 함께 움직인다. */
+      if (Number(a.principal) > 0) a.principal = Math.max(0, (Number(a.principal) || 0) + d);
+      recordSnapshot('asset', a);
       touched.push(a.name || '자산');
     });
     return touched;
@@ -352,6 +467,14 @@
   }
   function catTag(kind, v) {
     return '<span class="tag">' + catLabel(kind, v) + '</span>';
+  }
+  /* v1.1.6: 고정비·변동비가 대출에 연결됐을 때 행에 붙는 `↔ 대출명 · 이자+` 태그 */
+  function debtTag(x) {
+    var d = linkedDebt(x && x.targetDebtId);
+    if (!d) return '';
+    var label = d.name || '대출';
+    if (x.debtEffect !== 'interest_only') label += ' · ' + debtEffectShort(x.debtEffect);
+    return '<span class="tag linktag debt">↔ ' + esc(label) + '</span>';
   }
   function rowIcon(name) { return '<span class="ico">' + ICON[name] + '</span>'; }
 
@@ -482,7 +605,7 @@
     return '<button class="row" data-act="edit" data-kind="fixed" data-id="' + x.id + '">' +
       rowIcon('card') +
       '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
-        '<span class="s">' + catTag('fixed', x.cat) + ownerTag(x.owner) + '</span></span>' +
+        '<span class="s">' + catTag('fixed', x.cat) + ownerTag(x.owner) + debtTag(x) + '</span></span>' +
       '<span class="amt">' + num(x.amount) + '</span>' +
     '</button>';
   }
@@ -519,18 +642,21 @@
     return '<button class="row" data-act="edit" data-kind="variable" data-id="' + x.id + '">' +
       rowIcon('bag') +
       '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
-        '<span class="s">' + catTag('variable', x.cat) + '</span></span>' +
+        '<span class="s">' + catTag('variable', x.cat) + debtTag(x) + '</span></span>' +
       '<span class="amt neg">−' + num(x.amount) + '</span>' +
     '</button>';
   }
   function savingRow(x) {
     var link = x.targetAssetId ? assetName(x.targetAssetId) : '';
+    var out = x.flow === 'withdraw';
     return '<button class="row" data-act="edit" data-kind="saving" data-id="' + x.id + '">' +
       rowIcon('bank') +
       '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
-        '<span class="s">' + catTag('saving', x.kind) + ownerTag(x.owner) +
+        '<span class="s">' + catTag('saving', x.kind) +
+          (out ? '<span class="tag flowout">회수·매도</span>' : '') +
+          ownerTag(x.owner) +
           (link ? '<span class="tag linktag">↔ ' + esc(link) + '</span>' : '') + '</span></span>' +
-      '<span class="amt">' + num(x.amount) + '</span>' +
+      '<span class="amt' + (out ? ' pos' : '') + '">' + (out ? '+' : '') + num(x.amount) + '</span>' +
     '</button>';
   }
   function debtRow(x) {
@@ -731,7 +857,8 @@
       { n: '변동비', v: c.variable, col: AXIS_COL.variable },
       { n: '저축·투자', v: c.saving, col: AXIS_COL.saving }
     ];
-    if (!total) {
+    /* v1.1.6: 회수·매도가 많아 합계가 0 이하가 되면 구성 비율을 그리지 않는다. */
+    if (!(total > 0)) {
       return '<section class="sec"><div class="sech"><div><h2>이번 달 지출 구성</h2><p class="sub">고정비 · 변동비 · 저축·투자</p></div></div>' +
         '<div class="card">' + emptyBox('아직 이번 달 기록이 없어요', '수입·고정비를 넣으면 구성이 보여요') + '</div></section>';
     }
@@ -942,10 +1069,12 @@
     },
     saving: {
       title: '저축·투자 추가', editTitle: '저축·투자 수정', sub: '모으는 돈', list: 'savings', local: true,
-      defaults: function () { return { name: '', amount: 0, kind: 'save', owner: 'joint', memo: '', targetAssetId: '' }; },
+      defaults: function () { return { name: '', amount: 0, kind: 'save', owner: 'joint', memo: '', targetAssetId: '', flow: 'deposit' }; },
       fields: [
         { k: 'name', l: '이름', t: 'text', ph: '예: 적금' },
         { k: 'amount', l: '금액', t: 'money' },
+        { k: 'flow', l: '구분', t: 'pick', opts: [{ v: 'deposit', l: '입금·매수' }, { v: 'withdraw', l: '회수·매도' }],
+          hint: '회수·매도는 결혼통장으로 들어오고 연결한 자산에서는 빠져나가요' },
         { k: 'memo', l: '세부 내역 (선택)', t: 'text', ph: '예: 우리은행 적금 · 매달 5일', max: 40 },
         { k: 'kind', l: '종류', t: 'pick', opts: optsOf('saving') },
         { k: 'owner', l: '대상', t: 'pick', opts: OWNER_OPTS },
@@ -996,12 +1125,29 @@
     });
     return opts;
   }
+  /* v1.1.6: 고정비·변동비 시트의 `연결할 대출 (선택)` · `반영 방식` */
+  function debtLinkField() {
+    return { k: 'targetDebtId', l: '연결할 대출 (선택)', t: 'pick', opts: debtLinkOpts(),
+      hint: '연결하면 이 금액만큼 대출 잔액이 함께 바뀌어요(일반 이자는 기록만)' };
+  }
+  function debtEffectField() {
+    return { k: 'debtEffect', l: '반영 방식', t: 'pick',
+      opts: [{ v: 'principal', l: DEBT_EFFECT.principal.l },
+             { v: 'interest_add', l: DEBT_EFFECT.interest_add.l },
+             { v: 'interest_only', l: DEBT_EFFECT.interest_only.l }] };
+  }
   function fieldsOf(kind, values) {
     var conf = ITEM_CONF[kind];
     if (kind === 'saving') {
       return conf.fields.map(function (f) {
         return f.k === 'targetAssetId' ? Object.assign({}, f, { opts: assetLinkOpts() }) : f;
       });
+    }
+    if (kind === 'fixed' || kind === 'variable') {
+      var base = conf.fields.slice();
+      base.push(debtLinkField());
+      if (values && values.targetDebtId) base.push(debtEffectField());
+      return base;
     }
     if (kind !== 'asset') return conf.fields.slice();
     var invest = (values && values.kind) === 'invest';
@@ -1020,6 +1166,92 @@
 
   function storeFor(conf) { return conf.local ? state.months[ui.month] : state.net; }
 
+  /* ── v1.1.6: 자산·대출 시트 하단 내역 ─────────────────────────────────── */
+  function monthShort(key) {
+    var p = String(key || '').split('-');
+    return Number(p[1]) + '월';
+  }
+  /* 이 자산에 연결된 저축·투자, 또는 이 대출에 연결된 고정비·변동비를 모든 달에서 모은다. */
+  function linkedRows(kind, id) {
+    var out = [];
+    if (!id) return out;
+    Object.keys(state.months || {}).forEach(function (ym) {
+      var m = state.months[ym] || {};
+      if (kind === 'asset') {
+        arr(m.savings).forEach(function (x) {
+          if (String(x.targetAssetId || '') !== id) return;
+          var withdraw = x.flow === 'withdraw';
+          out.push({ ym: ym, item: x, label: '저축·투자',
+                     sub: (withdraw ? '회수·매도' : '입금·매수') + ' · ' + catLabel('saving', x.kind),
+                     dir: withdraw ? 'down' : 'up' });
+        });
+      } else {
+        [['fixed', '고정비'], ['variable', '변동비']].forEach(function (pair) {
+          arr(m[pair[0]]).forEach(function (x) {
+            if (String(x.targetDebtId || '') !== id) return;
+            var dir = x.debtEffect === 'principal' ? 'down' : (x.debtEffect === 'interest_add' ? 'up' : 'flat');
+            out.push({ ym: ym, item: x, label: pair[1], sub: debtEffectLabel(x.debtEffect), dir: dir });
+          });
+        });
+      }
+    });
+    out.sort(function (a, b) {
+      if (a.ym !== b.ym) return a.ym < b.ym ? 1 : -1;
+      return (Number(b.item.createdAt) || 0) - (Number(a.item.createdAt) || 0);
+    });
+    return out;
+  }
+  function linkedSectionHTML(kind, id) {
+    var rows = linkedRows(kind, id);
+    var body = rows.length
+      ? rows.map(function (r, i) {
+        var amt = Number(r.item.amount) || 0;
+        var val = r.dir === 'down' ? '−' + num(amt) + '원' : (r.dir === 'up' ? '+' + num(amt) + '원' : num(amt) + '원');
+        var note = r.dir === 'flat' ? '잔액 유지' : ('잔액 ' + (r.dir === 'down' ? '−' : '+'));
+        return '<div class="histrow" data-hist="linked" data-i="' + i + '">' +
+          '<div class="hl"><b>' + monthShort(r.ym) + ' · ' + esc(r.item.name || '이름 없음') + '</b>' +
+            '<span class="hs">' + esc(r.label + ' · ' + r.sub) + '</span></div>' +
+          '<div class="hr ' + r.dir + '"><b>' + val + '</b><span class="hs">' + note + '</span></div>' +
+        '</div>';
+      }).join('')
+      : '<p class="histempty">' + esc(kind === 'asset'
+        ? '이 자산에 연결한 저축·투자 내역이 아직 없어요'
+        : '이 대출에 연결한 고정비·변동비 내역이 아직 없어요') + '</p>';
+    return '<div class="histsec" data-hist="linked-sec"><div class="histhd"><b>연결된 월별 내역</b><span>' + rows.length + '건</span></div>' + body + '</div>';
+  }
+  function historySectionHTML(kind, item) {
+    var list = (item && Array.isArray(item.history)) ? item.history.slice() : [];
+    list.sort(function (a, b) { return a.ym < b.ym ? -1 : (a.ym > b.ym ? 1 : 0); });
+    var body;
+    if (!list.length) {
+      body = '<p class="histempty">금액을 고치면 그 달의 기록이 여기에 쌓여요</p>';
+    } else {
+      var html = [];
+      for (var i = list.length - 1; i >= 0; i--) {
+        var e = list[i];
+        var prev = i > 0 ? list[i - 1] : null;
+        var cur = kind === 'asset' ? (Number(e.amount) || 0) : (Number(e.balance) || 0);
+        var old = prev ? (kind === 'asset' ? (Number(prev.amount) || 0) : (Number(prev.balance) || 0)) : null;
+        var diff = old == null ? null : cur - old;
+        var sub = [];
+        if (kind === 'asset' && Number(e.principal) > 0 && Number(e.amount) > 0) {
+          sub.push('투자금 ' + num(e.principal) + '원');
+          sub.push('수익률 ' + signedPct(investStat({ principal: e.principal, amount: e.amount }).pct));
+        }
+        if (!sub.length) sub.push(kind === 'asset' ? '평가 금액' : '남은 잔액');
+        html.push('<div class="histrow" data-hist="month" data-ym="' + esc(e.ym) + '">' +
+          '<div class="hl"><b>' + monthLabel(e.ym) + (e.ym === ui.month ? '<em class="nowchip">이번 달</em>' : '') + '</b>' +
+            '<span class="hs">' + esc(sub.join(' · ')) + '</span></div>' +
+          '<div class="hr"><b>' + won(cur) + '</b>' +
+            '<span class="hs ' + (diff == null ? '' : (diff > 0 ? 'up' : (diff < 0 ? 'down' : ''))) + '">' +
+              (diff == null ? '첫 기록' : '이전 대비 ' + signedMoney(diff)) + '</span></div>' +
+        '</div>');
+      }
+      body = html.join('');
+    }
+    return '<div class="histsec" data-hist="hist-sec"><div class="histhd"><b>월별 변동 히스토리</b><span>' + list.length + '개월</span></div>' + body + '</div>';
+  }
+
   function openItem(kind, id) {
     var conf = ITEM_CONF[kind];
     if (!conf) return;
@@ -1034,10 +1266,15 @@
 
     var body = fieldsOf(kind, v).map(function (f) { return fieldHTML(f, v[f.k]); }).join('');
     var main = (kind === 'income' || kind === 'fixed' || kind === 'variable' || kind === 'saving') ? mainAsset() : null;
+    /* v1.1.6: 자산·대출을 수정할 때는 연결된 월별 내역과 월별 변동 히스토리를 함께 보여 준다. */
+    var extra = (cur && (kind === 'asset' || kind === 'debt'))
+      ? linkedSectionHTML(kind, cur.id) + historySectionHTML(kind, cur)
+      : '';
     openSheet(
       sheetHead(cur ? conf.editTitle : conf.title, cur ? '내용을 고쳐 저장하세요' : conf.sub) +
       '<div class="sheet-body"><div id="formFields">' + body + '</div>' +
         (main ? '<p class="hint">' + esc('저장하면 ' + (main.name || '주 계좌') + ' 잔액도 함께 바뀌어요') + '</p>' : '') +
+        extra +
         '<p class="err" id="formErr" hidden></p>' +
         '<div class="formbtns">' +
           '<button class="btn ghost" data-act="close">취소</button>' +
@@ -1087,6 +1324,11 @@
       vals.monthly = Number(vals.monthly) || 0;
       vals.rate = String(vals.rate || '').trim();
     }
+    /* v1.1.6: 고정비·변동비의 대출 연결 값은 항상 정해진 형태로 저장한다. */
+    if (f.kind === 'fixed' || f.kind === 'variable') {
+      vals.targetDebtId = String(vals.targetDebtId || '');
+      vals.debtEffect = DEBT_EFFECT[vals.debtEffect] ? vals.debtEffect : 'principal';
+    }
     var wantMain = false;
     if (f.kind === 'asset') {
       /* 투자 분류일 때만 투자금을 남긴다. 다른 분류로 바꾸면 0으로 지운다. */
@@ -1099,15 +1341,30 @@
     var list = store[conf.list];
     var before = f.id ? list.filter(function (x) { return x.id === f.id; })[0] : null;
     if (f.id && !before) { closeSheet(); return; }
-    /* v1.1.5: 저장 전·후의 자산 영향을 비교해 차액만 반영한다(주 계좌 ±, 연결 자산 ±). */
+    /* v1.1.5: 저장 전·후의 자산 영향을 비교해 차액만 반영한다(주 계좌 ±, 연결 자산 ±).
+       v1.1.6: 같은 방식으로 연결된 대출(원금 상환 −, 마통 이자 +)도 차액만 반영하고,
+       자산·대출은 그 달의 스냅샷을 history에 남긴다. */
     var mainId = mainAssetId();
     var skip = (f.kind === 'asset' || f.kind === 'debt');
     var nextId = f.id || uid();
+    var nextItem = Object.assign({ id: nextId }, vals);
     var beforeEffects = skip ? {} : itemAssetDelta(f.kind, before, mainId);
-    var afterEffects = skip ? {} : itemAssetDelta(f.kind, Object.assign({ id: nextId }, vals), mainId);
+    var afterEffects = skip ? {} : itemAssetDelta(f.kind, nextItem, mainId);
+    var beforeDebt = skip ? {} : itemDebtDelta(f.kind, before);
+    var afterDebt = skip ? {} : itemDebtDelta(f.kind, nextItem);
+    var snapChanged = !!skip;
+    if (skip && before) {
+      snapChanged = (f.kind === 'asset')
+        ? ((Number(before.amount) || 0) !== (Number(vals.amount) || 0) ||
+           (Number(before.principal) || 0) !== (Number(vals.principal) || 0))
+        : ((Number(before.balance) || 0) !== (Number(vals.balance) || 0));
+    }
     if (before) Object.assign(before, vals);
     else list.push(Object.assign({ id: nextId, createdAt: Date.now() }, vals));
-    var touched = applyAssetDeltas(beforeEffects, afterEffects);
+    var touched = applyAssetDeltas(beforeEffects, afterEffects).concat(applyDebtDeltas(beforeDebt, afterDebt));
+    if (skip && snapChanged) {
+      recordSnapshot(f.kind, list.filter(function (x) { return x.id === nextId; })[0]);
+    }
     if (f.kind === 'asset') {
       /* 자동 매칭으로 주 계좌가 된 자산을 해제하면 ''(= 연동 안 함)로 확정한다. */
       var wasMain = isMainAsset(nextId);
@@ -1254,6 +1511,12 @@
           renderFormFields();
           return;
         }
+        /* v1.1.6: 대출을 골랐을 때만 `반영 방식` 칩이 나오도록 폼을 다시 그린다. */
+        if ((ui.form.kind === 'fixed' || ui.form.kind === 'variable') && key === 'targetDebtId') {
+          if (val && !DEBT_EFFECT[ui.form.values.debtEffect]) ui.form.values.debtEffect = 'principal';
+          renderFormFields();
+          return;
+        }
         $$('.chip[data-key="' + key + '"]', el.sheet).forEach(function (c) {
           c.classList.toggle('on', c.getAttribute('data-val') === val);
         });
@@ -1291,10 +1554,14 @@
     var conf = ITEM_CONF[f.kind];
     var store = storeFor(conf);
     var removed = store[conf.list].filter(function (x) { return x.id === f.id; })[0];
-    /* v1.1.5: 저장 때와 반대로, 이 항목이 움직였던 자산 잔액을 되돌린다. */
+    /* v1.1.5: 저장 때와 반대로, 이 항목이 움직였던 자산 잔액을 되돌린다.
+       v1.1.6: 연결된 대출 잔액도 같이 되돌린다. */
     var touched = (removed && f.kind !== 'asset' && f.kind !== 'debt')
       ? applyAssetDeltas(itemAssetDelta(f.kind, removed, mainAssetId()), {})
       : [];
+    if (removed && (f.kind === 'fixed' || f.kind === 'variable')) {
+      touched = touched.concat(applyDebtDeltas(itemDebtDelta(f.kind, removed), {}));
+    }
     store[conf.list] = store[conf.list].filter(function (x) { return x.id !== f.id; });
     if (f.kind === 'asset' && state.net.mainAssetId === f.id) state.net.mainAssetId = '';
     touch(); save(); paint(); closeSheet();

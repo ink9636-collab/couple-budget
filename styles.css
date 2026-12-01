@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SSpay — v1.1.4
+   SSpay — v1.1.6
    Plab(fitlog v5) 디자인 시스템: 순백 카드 · 미색 바탕 · 1px 헤어라인 ·
    딥 네이비/블랙 · 라임 포인트 · Pretendard Variable
    ========================================================================== */
@@ -602,3 +602,29 @@ textarea.inp{height:auto;min-height:76px;padding:13px 14px;line-height:1.5;resiz
   .kpi{padding:12px 12px 11px}
   .share .v{font-size:12px}
 }
+
+/* ── v1.1.6 · 자산·대출 시트 하단: 연결된 월별 내역 · 월별 변동 히스토리 ── */
+.histsec{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.histhd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:4px}
+.histhd b{font-size:12.5px;font-weight:800;color:var(--txt);letter-spacing:-.02em}
+.histhd span{flex:none;font-size:11px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.histrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.histhd + .histrow{border-top:0;padding-top:8px}
+.histrow .hl{min-width:0;display:flex;flex-direction:column;gap:2px}
+.histrow .hl > b{font-size:12.5px;font-weight:700;color:var(--txt);letter-spacing:-.02em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.histrow .hl .hs{font-size:10.5px;font-weight:600;color:var(--muted);letter-spacing:-.01em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.histrow .hl .nowchip{margin-left:6px;padding:1px 5px;border-radius:6px;vertical-align:1px;
+  font-style:normal;font-size:10px;font-weight:800;color:var(--lime-ink);background:var(--lime-soft)}
+.histrow .hr{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px;text-align:right}
+.histrow .hr > b{font-size:12.5px;font-weight:800;color:var(--txt);letter-spacing:-.02em;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.histrow .hr .hs{font-size:10.5px;font-weight:650;color:var(--dim);letter-spacing:-.01em;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.histrow .hs.up{color:var(--lime-ink)}
+.histrow .hs.down{color:var(--info)}
+.histempty{margin:0;padding:11px 0 2px;font-size:11.5px;font-weight:600;color:var(--dim);line-height:1.55}
+.row .s > .tag.linktag.debt{background:var(--warm-soft);border-color:transparent;color:var(--warm);max-width:112px}
+/* v1.1.6 · 저축·투자 회수·매도 배지 */
+.tag.flowout{background:var(--warm-soft);border-color:transparent;color:var(--warm)}
