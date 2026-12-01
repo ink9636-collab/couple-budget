@@ -633,3 +633,56 @@ textarea.inp{height:auto;min-height:76px;padding:13px 14px;line-height:1.5;resiz
 .row .s > .tag.linktag.debt{background:var(--warm-soft);border-color:transparent;color:var(--warm);max-width:112px}
 /* v1.1.6 · 저축·투자 회수·매도 배지 */
 .tag.flowout{background:var(--warm-soft);border-color:transparent;color:var(--warm)}
+
+/* ══════════════════════════════════════════════════════════════════
+   v1.1.8 · 대출 시트 안의 사용처 내역 · 날짜순 상환/이자 내역
+   ══════════════════════════════════════════════════════════════════ */
+.dsec{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.dsech{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.dsech > div{min-width:0;display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.dsech b{font-size:12.5px;font-weight:800;color:var(--txt);letter-spacing:-.02em}
+.dsech .dn{font-size:11px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.dadd{flex:none;width:28px;height:28px;display:grid;place-items:center;border-radius:9px;background:var(--surface-2);color:var(--txt-2)}
+.dadd svg{width:14px;height:14px}
+.dadd:active{background:var(--surface-3)}
+.dsum{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;
+  margin:0;padding:9px 0 2px;font-size:11.5px;font-weight:650;color:var(--muted);
+  letter-spacing:-.01em;text-align:left}
+button.dsum{border:0;background:none;font-family:inherit;color:var(--muted)}
+.dsum > span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsum b{flex:none;font-size:12.5px;font-weight:800;color:var(--txt);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.dsum b em{font-style:normal;font-size:10.5px;font-weight:700;color:var(--dim);margin-left:6px}
+.dsum.tap{padding:7px 0 5px}
+.dsum.tap b{color:var(--txt-2)}
+.dsum.now{margin-top:2px;padding-top:11px;border-top:1px solid var(--line)}
+.dsum.now b{font-size:14px}
+.drow{display:block;width:100%;padding:10px 0;border:0;border-top:1px solid var(--line);
+  background:none;text-align:left;color:inherit;font-family:inherit;letter-spacing:-.01em}
+.drow .dtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.drow .dtop > b{min-width:0;display:flex;align-items:baseline;gap:2px;font-size:12.5px;font-weight:750;color:var(--txt);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drow .damt{flex:none;font-size:12.5px;font-weight:800;color:var(--txt);
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em;white-space:nowrap}
+.drow .damt.pos{color:var(--warm)}
+.drow .damt.neg{color:var(--info)}
+.drow .dmeta{display:block;margin-top:3px;font-size:10.5px;font-weight:600;color:var(--muted);
+  font-variant-numeric:tabular-nums}
+.drow .dnote{display:-webkit-box;margin-top:3px;font-size:10.5px;font-weight:550;color:var(--dim);line-height:1.45;
+  -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dtype{flex:none;margin-left:6px;padding:1px 5px;border-radius:6px;font-style:normal;
+  font-size:9.5px;font-weight:800;vertical-align:1px;background:var(--surface-3);color:var(--muted)}
+.dtype.repay{background:var(--info-soft);color:var(--info)}
+.dtype.use{background:var(--warm-soft);color:var(--warm)}
+.dedit{margin-top:12px;padding:14px;border-radius:16px;background:var(--surface-2);border:1px solid var(--line)}
+.dgrid{display:grid;grid-template-columns:1fr;gap:10px}
+.dgrid.two{grid-template-columns:1fr 1fr}
+.dedit .df + .df{margin-top:10px}
+.dgrid .df + .df{margin-top:0}
+.dedit label{display:block;margin:0 0 6px 2px;font-size:11px;font-weight:750;color:var(--txt-2)}
+.dedit .inp.sm{height:42px;border-radius:11px;font-size:14px;padding:0 11px;background:var(--surface)}
+.dedit .chips .chip{height:42px;padding:0 10px;font-size:12.5px;border-radius:11px;background:var(--surface)}
+.dedit .hint{margin-top:8px}
+.dbtns{display:flex;gap:8px;margin-top:12px}
+.dbtns .btn{flex:1}
+.dedit .delbtn{margin-top:8px;height:40px}
+@media (max-width:360px){ .dgrid.two{grid-template-columns:1fr} }

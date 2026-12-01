@@ -1,11 +1,12 @@
 /* ==========================================================================
-   SSpay v1.1.6
+   SSpay v1.1.8
    부부 공유 월간 현금흐름·자산 관리 가계부
    - 생활비는 고정비(기본 생활비)에 포함, 넘긴 만큼만 변동비(생활비 추가)에 기록
    - v1.1.1: 고정비 납부 체크·진행률 제거, 항목마다 세부 내역(memo) 한 줄 표시
    - v1.1.2: 투자 자산의 투자금(principal)과 수익률(%) · 분석 탭 투자 수익 요약
    - v1.1.5: 이월금(carry) · 주 계좌(결혼통장) 자동 ±연동
    - v1.1.6: 고정비·변동비 ↔ 대출(targetDebtId) 상환·이자 연동, 자산·대출 월별 히스토리
+   - v1.1.8: 대출 안의 사용처 내역(uses) · 날짜순 상환·이자 내역(ledger)과 시작 잔액(baseBalance)
    - 탭: 홈 · 수입·고정 · 변동·자산 · 분석
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
@@ -111,7 +112,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.7';
+  var APP_VERSION = '1.1.8';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   /* v1.1.4: 홈 순자산 카드의 `대출 포함` 토글. 끄면(기본) 대출을 빼고 총 자산만 보여 준다. */
@@ -138,6 +139,45 @@
     return Object.keys(byYm).sort().map(function (k) { return byYm[k]; });
   }
 
+  /* v1.1.8: 대출 하나 안의 사용처 내역(uses) · 상환 전 시작 잔액(baseBalance) ·
+     날짜순 상환/이자 내역(ledger). 클라우드에서 내려온 값이 깨져 있어도 앱이 죽지 않게
+     형태를 맞춰 보존한다(모르는 값은 버리지 않고 이름·비고는 그대로 둔다). */
+  function normUse(u) {
+    if (!u || typeof u !== 'object') return null;
+    return {
+      id: (typeof u.id === 'string' && u.id) ? u.id : uid(),
+      name: typeof u.name === 'string' ? u.name : '',
+      amount: Math.max(0, Math.round(Number(u.amount) || 0)),
+      rate: u.rate == null ? '' : String(u.rate),
+      monthly: Math.max(0, Math.round(Number(u.monthly) || 0)),
+      dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(u.dueDate || '')) ? String(u.dueDate) : '',
+      memo: typeof u.memo === 'string' ? u.memo : ''
+    };
+  }
+  function normUses(v) { return arr(v).map(normUse).filter(Boolean); }
+  /* 날짜 오름차순(같은 날은 입력 순서) — 표와 계산이 늘 같은 순서를 쓰도록 한 곳에서 정한다. */
+  function ledgerCompare(a, b) {
+    var ad = a.date || '9999-99-99', bd = b.date || '9999-99-99';
+    if (ad !== bd) return ad < bd ? -1 : 1;
+    if ((Number(a.at) || 0) !== (Number(b.at) || 0)) return (Number(a.at) || 0) - (Number(b.at) || 0);
+    return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+  }
+  function normLedgerRow(e) {
+    if (!e || typeof e !== 'object') return null;
+    var amt = Math.max(0, Math.round(Number(e.amount) || 0));
+    if (!amt) return null;
+    var d = String(e.date || '');
+    return {
+      id: (typeof e.id === 'string' && e.id) ? e.id : uid(),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '',
+      type: e.type === 'repay' ? 'repay' : 'use',
+      amount: amt,
+      memo: typeof e.memo === 'string' ? e.memo : '',
+      at: Number(e.at) || 0
+    };
+  }
+  function normLedger(v) { return arr(v).map(normLedgerRow).filter(Boolean).sort(ledgerCompare); }
+
   function normItem(x) {
     var o = Object.assign({}, x);
     o.id = o.id || uid();
@@ -157,6 +197,14 @@
     o.flow = o.flow === 'withdraw' ? 'withdraw' : 'deposit';
     /* v1.1.6: 자산·대출의 월별 스냅샷(ym별 마지막 값만 남긴다) */
     o.history = normHistory(o.history);
+    /* v1.1.8: 대출의 사용처·시작 잔액·날짜순 상환/이자 내역은 클라우드 저장·복원에서 유실되지 않게 보존 */
+    if ('uses' in o) o.uses = normUses(o.uses);
+    if ('ledger' in o) o.ledger = normLedger(o.ledger);
+    if ('baseBalance' in o) {
+      var bb = Number(o.baseBalance);
+      if (o.baseBalance == null || o.baseBalance === '' || !isFinite(bb)) delete o.baseBalance;
+      else o.baseBalance = Math.max(0, Math.round(bb));
+    }
     /* v1.1.1: 납부 체크를 화면에서 없앴지만, 예전 저장 데이터의 paid 값은 그대로 보존한다. */
     o.paid = !!o.paid;
     o.createdAt = Number(o.createdAt) || 0;
@@ -1252,6 +1300,285 @@
     return '<div class="histsec" data-hist="hist-sec"><div class="histhd"><b>월별 변동 히스토리</b><span>' + list.length + '개월</span></div>' + body + '</div>';
   }
 
+  /* ── v1.1.8: 한 대출(마이너스 통장) 안의 사용처 · 날짜순 상환/이자 내역 ────────
+     ledger가 있으면 `시작 잔액 + Σ(상환 −, 이자·사용 +)`가 그 대출의 현재 잔액이 된다.
+     고정비·변동비를 대출에 연결해 잔액이 움직인 경우처럼 ledger로 설명되지 않는 차이는
+     `그 밖의 반영`으로 따로 보여 주고, 내역을 고치면 그 차이는 그대로 둔 채 다시 계산한다. */
+  function isoDay(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function dayDots(v) {
+    var p = String(v || '').split('-');
+    if (p.length !== 3) return '날짜 없음';
+    return p[0] + '.' + p[1] + '.' + p[2];
+  }
+  function debtCur() {
+    if (!ui.form || ui.form.kind !== 'debt' || !ui.form.id) return null;
+    return arr(state.net.debts).filter(function (d) { return d.id === ui.form.id; })[0] || null;
+  }
+  function useAmount(d) { return arr(d && d.uses).reduce(function (s, u) { return s + (Number(u.amount) || 0); }, 0); }
+  function useMonthly(d) { return arr(d && d.uses).reduce(function (s, u) { return s + (Number(u.monthly) || 0); }, 0); }
+  function ledgerSigned(e) { return (e.type === 'repay' ? -1 : 1) * (Number(e.amount) || 0); }
+  function debtLedgerSum(d) { return arr(d && d.ledger).reduce(function (s, e) { return s + ledgerSigned(e); }, 0); }
+  function debtBaseOf(d) {
+    if (d && d.baseBalance != null && d.baseBalance !== '' && isFinite(Number(d.baseBalance))) return Number(d.baseBalance);
+    /* 시작 잔액을 적지 않았으면 지금 잔액에서 내역 합계를 뺀 값으로 본다. */
+    return Math.max(0, (Number(d && d.balance) || 0) - debtLedgerSum(d));
+  }
+  function debtLedgerTotal(d) { return debtBaseOf(d) + debtLedgerSum(d); }
+  function debtLedgerAdjust(d) { return (Number(d && d.balance) || 0) - debtLedgerTotal(d); }
+  function debtLedgerRows(d) {
+    var run = debtBaseOf(d);
+    return arr(d && d.ledger).slice().sort(ledgerCompare).map(function (e) {
+      var s = ledgerSigned(e);
+      run += s;
+      return { e: e, signed: s, run: run };
+    });
+  }
+
+  function dfield(label, inner) {
+    return '<div class="df"><label>' + esc(label) + '</label>' + inner + '</div>';
+  }
+  function useEditorHTML() {
+    var ed = ui.form.edit, v = ed.v;
+    return '<div class="dedit" data-editor="use">' +
+      dfield('용도', '<input class="inp sm" data-uk="name" autocomplete="off" placeholder="예: 주식 투자금1" value="' + esc(v.name || '') + '">') +
+      '<div class="dgrid two">' +
+        dfield('금액', '<input class="inp sm money" data-money="1" inputmode="numeric" data-uk="amount" placeholder="0" value="' + (v.amount ? num(v.amount) : '') + '">') +
+        dfield('금리 (%)', '<input class="inp sm" inputmode="decimal" data-uk="rate" placeholder="5.44" value="' + esc(v.rate || '') + '">') +
+      '</div>' +
+      '<div class="dgrid two">' +
+        dfield('월 이자', '<input class="inp sm money" data-money="1" inputmode="numeric" data-uk="monthly" placeholder="0" value="' + (v.monthly ? num(v.monthly) : '') + '">') +
+        dfield('상환일 (선택)', '<input class="inp sm" type="date" data-uk="dueDate" value="' + esc(v.dueDate || '') + '">') +
+      '</div>' +
+      dfield('비고 (선택)', '<input class="inp sm" data-uk="memo" autocomplete="off" placeholder="예: 즉시 상환 가능" value="' + esc(v.memo || '') + '">') +
+      '<div class="dbtns"><button class="btn ghost sm" data-act="debtEditCancel">취소</button>' +
+        '<button class="btn primary sm" data-act="useSave">' + (ed.id ? '저장' : '추가') + '</button></div>' +
+      (ed.id ? '<button class="delbtn" data-act="useDel">사용처 삭제</button>' : '') +
+    '</div>';
+  }
+  function ledEditorHTML() {
+    var ed = ui.form.edit, v = ed.v;
+    return '<div class="dedit" data-editor="ledger">' +
+      '<div class="dgrid two">' +
+        dfield('날짜', '<input class="inp sm" type="date" data-lk="date" value="' + esc(v.date || '') + '">') +
+        dfield('구분', '<div class="chips">' +
+          '<button type="button" class="chip' + (v.type === 'use' ? '' : ' on') + '" data-act="ledType" data-val="repay">상환 −</button>' +
+          '<button type="button" class="chip' + (v.type === 'use' ? ' on' : '') + '" data-act="ledType" data-val="use">이자·사용 +</button></div>') +
+      '</div>' +
+      dfield('금액', '<input class="inp sm money" data-money="1" inputmode="numeric" data-lk="amount" placeholder="0" value="' + (v.amount ? num(v.amount) : '') + '">') +
+      dfield('비고 (선택)', '<input class="inp sm" data-lk="memo" autocomplete="off" placeholder="예: 결혼 통장 상환" value="' + esc(v.memo || '') + '">') +
+      '<div class="dbtns"><button class="btn ghost sm" data-act="debtEditCancel">취소</button>' +
+        '<button class="btn primary sm" data-act="ledSave">' + (ed.id ? '저장' : '추가') + '</button></div>' +
+      (ed.id ? '<button class="delbtn" data-act="ledDel">내역 삭제</button>' : '') +
+    '</div>';
+  }
+  function baseEditorHTML() {
+    var v = ui.form.edit.v;
+    return '<div class="dedit" data-editor="base">' +
+      dfield('상환 전 시작 잔액', '<input class="inp sm money" data-money="1" inputmode="numeric" data-bk="base" placeholder="0" value="' + (v.base ? num(v.base) : '') + '">') +
+      '<p class="hint">이 금액에서 상환(−)·이자·사용(+)을 날짜 순서로 더해 지금 잔액을 다시 계산해요</p>' +
+      '<div class="dbtns"><button class="btn ghost sm" data-act="debtEditCancel">취소</button>' +
+        '<button class="btn primary sm" data-act="ledBaseSave">저장</button></div>' +
+    '</div>';
+  }
+  function usesSectionHTML(d) {
+    var uses = arr(d && d.uses);
+    var body = uses.length ? uses.map(function (u) {
+      var meta = [];
+      if (u.rate) meta.push('연 ' + u.rate + '%');
+      if (u.monthly) meta.push('월 이자 ' + won(u.monthly));
+      if (u.dueDate) meta.push('상환일 ' + dayDots(u.dueDate));
+      return '<button class="drow" data-act="useEdit" data-id="' + esc(u.id) + '">' +
+        '<span class="dtop"><b>' + esc(u.name || '이름 없음') + '</b><span class="damt">' + num(u.amount) + '</span></span>' +
+        (meta.length ? '<span class="dmeta">' + esc(meta.join(' · ')) + '</span>' : '') +
+        (u.memo ? '<span class="dnote">' + esc(u.memo) + '</span>' : '') +
+      '</button>';
+    }).join('') : '<p class="histempty">용도별 금액을 넣으면 대출이 어디에 쓰였는지 남아요</p>';
+    return '<div class="dsec" data-sec="uses">' +
+      '<div class="dsech"><div><b>사용처 내역</b><span class="dn">' + uses.length + '건</span></div>' +
+        '<button class="dadd" data-act="useAdd" aria-label="사용처 추가">' + ICON.plus + '</button></div>' +
+      (uses.length ? '<p class="dsum"><span>합계 · 월 이자</span><b>' + won(useAmount(d)) + '<em>월 ' + num(useMonthly(d)) + '원</em></b></p>' : '') +
+      body +
+      (ui.form.edit && ui.form.edit.sec === 'use' ? useEditorHTML() : '') +
+    '</div>';
+  }
+  function ledgerSectionHTML(d) {
+    var rows = debtLedgerRows(d);
+    var adj = debtLedgerAdjust(d);
+    var body = rows.length ? rows.map(function (r) {
+      var e = r.e, repay = e.type === 'repay';
+      return '<button class="drow" data-act="ledEdit" data-id="' + esc(e.id) + '">' +
+        '<span class="dtop"><b>' + esc(dayDots(e.date)) + '<em class="dtype ' + (repay ? 'repay' : 'use') + '">' + (repay ? '상환' : '이자·사용') + '</em></b>' +
+          '<span class="damt ' + (repay ? 'neg' : 'pos') + '">' + (repay ? '−' : '+') + num(e.amount) + '</span></span>' +
+        (e.memo ? '<span class="dnote">' + esc(e.memo) + '</span>' : '') +
+        '<span class="dmeta">남은 잔액 ' + won(r.run) + '</span>' +
+      '</button>';
+    }).join('') : '<p class="histempty">상환·이자를 넣으면 날짜 순서로 잔액이 다시 계산돼요</p>';
+    return '<div class="dsec" data-sec="ledger">' +
+      '<div class="dsech"><div><b>상환 · 이자 내역</b><span class="dn">' + rows.length + '건</span></div>' +
+        '<button class="dadd" data-act="ledAdd" aria-label="상환·이자 내역 추가">' + ICON.plus + '</button></div>' +
+      '<button class="dsum tap" data-act="ledBase"><span>상환 전 시작 잔액</span><b>' + won(debtBaseOf(d)) + '</b></button>' +
+      body +
+      (adj ? '<p class="dsum"><span>그 밖의 반영(연결 항목)</span><b>' + signedMoney(adj) + '</b></p>' : '') +
+      '<p class="dsum now"><span>현재 잔액</span><b>' + won(d.balance) + '</b></p>' +
+      (ui.form.edit && ui.form.edit.sec === 'ledger' ? ledEditorHTML() : '') +
+      (ui.form.edit && ui.form.edit.sec === 'base' ? baseEditorHTML() : '') +
+    '</div>';
+  }
+  function itemExtraHTML(kind, item) {
+    if (!item) return '';
+    return (kind === 'debt' ? usesSectionHTML(item) + ledgerSectionHTML(item) : '') +
+      linkedSectionHTML(kind, item.id) + historySectionHTML(kind, item);
+  }
+  /* 사용처·내역을 고쳤을 때 시트 전체를 닫지 않고 아래 영역만 다시 그린다. */
+  function rerenderExtra() {
+    var d = debtCur();
+    var box = $('#itemExtra', el.sheet);
+    if (!d || !box || !ui.form) return;
+    var body = $('.sheet-body', el.sheet);
+    var top = body ? body.scrollTop : 0;
+    box.innerHTML = itemExtraHTML('debt', d);
+    if (ui.form.values) {
+      ui.form.values.balance = d.balance;
+      ui.form.values.uses = d.uses;
+      ui.form.values.ledger = d.ledger;
+      ui.form.values.baseBalance = d.baseBalance;
+    }
+    var bal = $('[data-k="balance"]', el.sheet);
+    if (bal) bal.value = d.balance ? num(d.balance) : '';
+    if (body) body.scrollTop = top;
+    var ed = $('.dedit', el.sheet);
+    if (ed) ed.scrollIntoView({ block: 'nearest' });
+  }
+
+  var debtDelArmed = '';
+  function openDebtEdit(sec, id) {
+    var d = debtCur();
+    if (!d || !ui.form) return;
+    var v, hit = null;
+    if (sec === 'use') {
+      hit = id ? arr(d.uses).filter(function (u) { return u.id === id; })[0] : null;
+      v = hit ? { name: hit.name, amount: hit.amount, rate: hit.rate, monthly: hit.monthly, dueDate: hit.dueDate, memo: hit.memo }
+              : { name: '', amount: 0, rate: '', monthly: 0, dueDate: '', memo: '' };
+    } else if (sec === 'ledger') {
+      hit = id ? arr(d.ledger).filter(function (e) { return e.id === id; })[0] : null;
+      v = hit ? { date: hit.date, type: hit.type, amount: hit.amount, memo: hit.memo }
+              : { date: isoDay(new Date()), type: 'repay', amount: 0, memo: '' };
+    } else {
+      v = { base: debtBaseOf(d) };
+    }
+    ui.form.edit = { sec: sec, id: hit ? hit.id : '', v: v };
+    debtDelArmed = '';
+    rerenderExtra();
+  }
+  function closeDebtEdit() {
+    if (ui.form) ui.form.edit = null;
+    debtDelArmed = '';
+    rerenderExtra();
+  }
+  /* 편집 중인 입력값을 잃지 않게 모은다(메인 폼의 data-k와 섞이지 않도록 data-uk·data-lk·data-bk만) */
+  function readDebtEdit() {
+    var ed = ui.form && ui.form.edit;
+    if (!ed) return {};
+    var v = ed.v;
+    $$('[data-uk]', el.sheet).forEach(function (inp) {
+      v[inp.getAttribute('data-uk')] = inp.getAttribute('data-money') === '1' ? parseMoney(inp.value) : String(inp.value || '').trim();
+    });
+    $$('[data-lk]', el.sheet).forEach(function (inp) {
+      v[inp.getAttribute('data-lk')] = inp.getAttribute('data-money') === '1' ? parseMoney(inp.value) : String(inp.value || '').trim();
+    });
+    $$('[data-bk]', el.sheet).forEach(function (inp) { v.base = parseMoney(inp.value); });
+    return v;
+  }
+  function afterDebtChange(d) {
+    recordSnapshot('debt', d);
+    ui.form.edit = null;
+    touch(); save(); paint(); rerenderExtra();
+  }
+  function saveUse() {
+    var d = debtCur(), ed = ui.form && ui.form.edit;
+    if (!d || !ed || ed.sec !== 'use') return;
+    var v = readDebtEdit();
+    if (!v.name) { toast('용도를 입력해 주세요'); return; }
+    if (!(Number(v.amount) > 0)) { toast('금액을 입력해 주세요'); return; }
+    var row = {
+      id: ed.id || uid(), name: v.name,
+      amount: Math.max(0, Math.round(Number(v.amount) || 0)),
+      rate: String(v.rate || '').replace(/[^\d.]/g, ''),
+      monthly: Math.max(0, Math.round(Number(v.monthly) || 0)),
+      dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(v.dueDate || '')) ? v.dueDate : '',
+      memo: v.memo || ''
+    };
+    var list = arr(d.uses).slice(), hit = -1;
+    list.forEach(function (u, i) { if (u.id === row.id) hit = i; });
+    if (hit >= 0) list[hit] = row; else list.push(row);
+    d.uses = normUses(list);
+    afterDebtChange(d);
+    toast(ed.id ? '사용처를 고쳤어요' : '사용처를 추가했어요');
+  }
+  function deleteUse(btn) {
+    var d = debtCur(), ed = ui.form && ui.form.edit;
+    if (!d || !ed || ed.sec !== 'use' || !ed.id) return;
+    if (debtDelArmed !== ed.id) {
+      debtDelArmed = ed.id;
+      btn.textContent = '한 번 더 누르면 삭제돼요';
+      btn.style.background = 'var(--fail-soft)';
+      return;
+    }
+    d.uses = normUses(arr(d.uses).filter(function (u) { return u.id !== ed.id; }));
+    afterDebtChange(d);
+    toast('사용처를 지웠어요');
+  }
+  function saveLed() {
+    var d = debtCur(), ed = ui.form && ui.form.edit;
+    if (!d || !ed || ed.sec !== 'ledger') return;
+    var v = readDebtEdit();
+    var amt = Math.max(0, Math.round(Number(v.amount) || 0));
+    if (!amt) { toast('금액을 입력해 주세요'); return; }
+    var base = debtBaseOf(d), adj = debtLedgerAdjust(d);
+    if (d.baseBalance == null) d.baseBalance = base;
+    var row = {
+      id: ed.id || uid(), date: String(v.date || ''), type: v.type === 'use' ? 'use' : 'repay',
+      amount: amt, memo: v.memo || '', at: Date.now()
+    };
+    var list = arr(d.ledger).slice(), hit = -1;
+    list.forEach(function (e, i) { if (e.id === row.id) hit = i; });
+    if (hit >= 0) list[hit] = Object.assign({}, list[hit], row, { at: Number(list[hit].at) || Date.now() });
+    else list.push(row);
+    d.ledger = normLedger(list);
+    d.balance = Math.max(0, base + debtLedgerSum(d) + adj);
+    afterDebtChange(d);
+    toast((ed.id ? '내역을 고쳤어요' : '내역을 추가했어요') + ' · 현재 잔액 ' + won(d.balance));
+  }
+  function deleteLed(btn) {
+    var d = debtCur(), ed = ui.form && ui.form.edit;
+    if (!d || !ed || ed.sec !== 'ledger' || !ed.id) return;
+    if (debtDelArmed !== ed.id) {
+      debtDelArmed = ed.id;
+      btn.textContent = '한 번 더 누르면 삭제돼요';
+      btn.style.background = 'var(--fail-soft)';
+      return;
+    }
+    var base = debtBaseOf(d), adj = debtLedgerAdjust(d);
+    if (d.baseBalance == null) d.baseBalance = base;
+    d.ledger = normLedger(arr(d.ledger).filter(function (e) { return e.id !== ed.id; }));
+    d.balance = Math.max(0, base + debtLedgerSum(d) + adj);
+    afterDebtChange(d);
+    toast('내역을 지웠어요 · 현재 잔액 ' + won(d.balance));
+  }
+  function saveBase() {
+    var d = debtCur(), ed = ui.form && ui.form.edit;
+    if (!d || !ed || ed.sec !== 'base') return;
+    var v = readDebtEdit();
+    var base = Math.max(0, Math.round(Number(v.base) || 0));
+    var adj = debtLedgerAdjust(d);
+    d.baseBalance = base;
+    d.balance = Math.max(0, base + debtLedgerSum(d) + adj);
+    afterDebtChange(d);
+    toast('시작 잔액을 ' + won(base) + '로 맞췄어요');
+  }
+
   function openItem(kind, id) {
     var conf = ITEM_CONF[kind];
     if (!conf) return;
@@ -1266,9 +1593,10 @@
 
     var body = fieldsOf(kind, v).map(function (f) { return fieldHTML(f, v[f.k]); }).join('');
     var main = (kind === 'income' || kind === 'fixed' || kind === 'variable' || kind === 'saving') ? mainAsset() : null;
-    /* v1.1.6: 자산·대출을 수정할 때는 연결된 월별 내역과 월별 변동 히스토리를 함께 보여 준다. */
+    /* v1.1.6: 자산·대출을 수정할 때는 연결된 월별 내역과 월별 변동 히스토리를 함께 보여 준다.
+       v1.1.8: 대출은 그 위에 사용처 내역·날짜순 상환/이자 내역을 더 보여 준다. */
     var extra = (cur && (kind === 'asset' || kind === 'debt'))
-      ? linkedSectionHTML(kind, cur.id) + historySectionHTML(kind, cur)
+      ? '<div id="itemExtra">' + itemExtraHTML(kind, cur) + '</div>'
       : '';
     openSheet(
       sheetHead(cur ? conf.editTitle : conf.title, cur ? '내용을 고쳐 저장하세요' : conf.sub) +
@@ -1323,6 +1651,11 @@
       vals.balance = Number(vals.balance) || 0;
       vals.monthly = Number(vals.monthly) || 0;
       vals.rate = String(vals.rate || '').trim();
+      /* v1.1.8: 사용처·시작 잔액·날짜순 내역은 대출을 저장할 때도 형태를 지켜 남긴다. */
+      vals.uses = normUses(vals.uses);
+      vals.ledger = normLedger(vals.ledger);
+      if (vals.baseBalance == null || vals.baseBalance === '' || !isFinite(Number(vals.baseBalance))) delete vals.baseBalance;
+      else vals.baseBalance = Math.max(0, Math.round(Number(vals.baseBalance)));
     }
     /* v1.1.6: 고정비·변동비의 대출 연결 값은 항상 정해진 형태로 저장한다. */
     if (f.kind === 'fixed' || f.kind === 'variable') {
@@ -1545,6 +1878,25 @@
       case 'loginGoogle': doGoogle(); return;
       case 'loginEmail': doEmail('login'); return;
       case 'signupEmail': doEmail('signup'); return;
+      /* v1.1.8: 대출 시트 안의 사용처 · 상환/이자 내역 편집 */
+      case 'useAdd': openDebtEdit('use', null); return;
+      case 'useEdit': openDebtEdit('use', target.getAttribute('data-id')); return;
+      case 'useSave': saveUse(); return;
+      case 'useDel': deleteUse(target); return;
+      case 'ledAdd': openDebtEdit('ledger', null); return;
+      case 'ledEdit': openDebtEdit('ledger', target.getAttribute('data-id')); return;
+      case 'ledSave': saveLed(); return;
+      case 'ledDel': deleteLed(target); return;
+      case 'ledBase': openDebtEdit('base', null); return;
+      case 'ledBaseSave': saveBase(); return;
+      case 'debtEditCancel': closeDebtEdit(); return;
+      case 'ledType': {
+        if (!ui.form || !ui.form.edit) return;
+        readDebtEdit();
+        ui.form.edit.v.type = target.getAttribute('data-val') === 'use' ? 'use' : 'repay';
+        rerenderExtra();
+        return;
+      }
       default: return;
     }
   }
