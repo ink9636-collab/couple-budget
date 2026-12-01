@@ -671,8 +671,9 @@ button.dsum{border:0;background:none;font-family:inherit;color:var(--muted)}
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .dtype{flex:none;margin-left:6px;padding:1px 5px;border-radius:6px;font-style:normal;
   font-size:9.5px;font-weight:800;vertical-align:1px;background:var(--surface-3);color:var(--muted)}
-.dtype.repay{background:var(--info-soft);color:var(--info)}
-.dtype.use{background:var(--warm-soft);color:var(--warm)}
+/* v1.1.10: 상환 배지는 주황, 사용 배지는 파랑으로 색을 맞바꿨다(± 표기를 상환 +, 사용 − 로 바꾼 것에 맞춤) */
+.dtype.repay{background:var(--warm-soft);color:var(--warm)}
+.dtype.use{background:var(--info-soft);color:var(--info)}
 .dedit{margin-top:12px;padding:14px;border-radius:16px;background:var(--surface-2);border:1px solid var(--line)}
 .dgrid{display:grid;grid-template-columns:1fr;gap:10px}
 .dgrid.two{grid-template-columns:1fr 1fr}

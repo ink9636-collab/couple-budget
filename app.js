@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SSpay v1.1.9
+   SSpay v1.1.10
    부부 공유 월간 현금흐름·자산 관리 가계부
    - 생활비는 고정비(기본 생활비)에 포함, 넘긴 만큼만 변동비(생활비 추가)에 기록
    - v1.1.1: 고정비 납부 체크·진행률 제거, 항목마다 세부 내역(memo) 한 줄 표시
@@ -8,6 +8,7 @@
    - v1.1.6: 고정비·변동비 ↔ 대출(targetDebtId) 상환·이자 연동, 자산·대출 월별 히스토리
    - v1.1.8: 대출 안의 사용처 내역(uses) · 날짜순 상환·이자 내역(ledger)과 시작 잔액(baseBalance)
    - v1.1.9: 사용처는 내용·금액·비고 3개만, 상환 내역은 상환(−)/사용(+) 두 가지로 단순화
+   - v1.1.10: 상환·사용 내역의 ± 표기와 배지·금액 색을 맞바꿈 — 상환은 +(주황), 사용은 −(파랑). 잔액 계산은 그대로
    - 탭: 홈 · 수입·고정 · 변동·자산 · 분석
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
@@ -113,7 +114,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.9';
+  var APP_VERSION = '1.1.10';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   /* v1.1.4: 홈 순자산 카드의 `대출 포함` 토글. 끄면(기본) 대출을 빼고 총 자산만 보여 준다. */
@@ -1304,6 +1305,7 @@
 
   /* ── v1.1.8: 한 대출(마이너스 통장) 안의 사용처 · 날짜순 상환/사용 내역 ────────
      ledger가 있으면 `시작 잔액 + Σ(상환 −, 사용 +)`가 그 대출의 현재 잔액이 된다.
+     (v1.1.10: 화면 표기만 상환 +, 사용 − 로 맞바꿔 보여 준다. 잔액 계산은 위 규칙 그대로다.)
      고정비·변동비를 대출에 연결해 잔액이 움직인 경우처럼 ledger로 설명되지 않는 차이는
      `그 밖의 반영`으로 따로 보여 주고, 내역을 고치면 그 차이는 그대로 둔 채 다시 계산한다. */
   function isoDay(d) {
@@ -1358,8 +1360,8 @@
       '<div class="dgrid two">' +
         dfield('날짜', '<input class="inp sm" type="date" data-lk="date" value="' + esc(v.date || '') + '">') +
         dfield('구분', '<div class="chips">' +
-          '<button type="button" class="chip' + (v.type === 'use' ? '' : ' on') + '" data-act="ledType" data-val="repay">상환 −</button>' +
-          '<button type="button" class="chip' + (v.type === 'use' ? ' on' : '') + '" data-act="ledType" data-val="use">사용 +</button></div>') +
+          '<button type="button" class="chip' + (v.type === 'use' ? '' : ' on') + '" data-act="ledType" data-val="repay">상환 +</button>' +
+          '<button type="button" class="chip' + (v.type === 'use' ? ' on' : '') + '" data-act="ledType" data-val="use">사용 −</button></div>') +
       '</div>' +
       dfield('금액', '<input class="inp sm money" data-money="1" inputmode="numeric" data-lk="amount" placeholder="0" value="' + (v.amount ? num(v.amount) : '') + '">') +
       dfield('비고 (선택)', '<input class="inp sm" data-lk="memo" autocomplete="off" placeholder="예: 결혼 통장 상환" value="' + esc(v.memo || '') + '">') +
@@ -1372,7 +1374,7 @@
     var v = ui.form.edit.v;
     return '<div class="dedit" data-editor="base">' +
       dfield('상환 전 시작 잔액', '<input class="inp sm money" data-money="1" inputmode="numeric" data-bk="base" placeholder="0" value="' + (v.base ? num(v.base) : '') + '">') +
-      '<p class="hint">이 금액에서 상환(−)·사용(+)을 날짜 순서로 더해 지금 잔액을 다시 계산해요</p>' +
+      '<p class="hint">이 금액에 상환·사용을 날짜 순서로 반영해 지금 잔액을 다시 계산해요</p>' +
       '<div class="dbtns"><button class="btn ghost sm" data-act="debtEditCancel">취소</button>' +
         '<button class="btn primary sm" data-act="ledBaseSave">저장</button></div>' +
     '</div>';
@@ -1399,9 +1401,10 @@
     var adj = debtLedgerAdjust(d);
     var body = rows.length ? rows.map(function (r) {
       var e = r.e, repay = e.type === 'repay';
+      /* v1.1.10: 표기만 맞바꾼다 — 상환은 `+`(주황), 사용은 `−`(파랑). 잔액은 ledgerSigned(상환 −, 사용 +) 그대로. */
       return '<button class="drow" data-act="ledEdit" data-id="' + esc(e.id) + '">' +
         '<span class="dtop"><b>' + esc(dayDots(e.date)) + '<em class="dtype ' + (repay ? 'repay' : 'use') + '">' + (repay ? '상환' : '사용') + '</em></b>' +
-          '<span class="damt ' + (repay ? 'neg' : 'pos') + '">' + (repay ? '−' : '+') + num(e.amount) + '</span></span>' +
+          '<span class="damt ' + (repay ? 'pos' : 'neg') + '">' + (repay ? '+' : '−') + num(e.amount) + '</span></span>' +
         (e.memo ? '<span class="dnote">' + esc(e.memo) + '</span>' : '') +
         '<span class="dmeta">남은 잔액 ' + won(r.run) + '</span>' +
       '</button>';

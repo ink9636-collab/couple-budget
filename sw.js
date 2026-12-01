@@ -1,20 +1,20 @@
-/* SSpay v1.1.9 · 서비스워커
+/* SSpay v1.1.10 · 서비스워커
    - 화면(index.html)은 네트워크 우선 → 새 버전이 바로 반영된다
    - 스타일·스크립트·아이콘은 캐시 우선 + 뒤에서 조용히 갱신(stale-while-revalidate)
    - 오프라인이면 마지막으로 받은 화면을 보여 준다
 */
-const CACHE = 'couple-budget-v1.1.9';
+const CACHE = 'couple-budget-v1.1.10';
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=12',
-  './app.js?v=12',
-  './manifest.webmanifest?v=12',
-  './assets/budget-mark.png?v=12',
-  './assets/app-icon.png?v=12',
-  './assets/app-icon-192.png?v=12',
-  './assets/app-icon-180.png?v=12',
-  './assets/app-icon-maskable.png?v=12',
+  './styles.css?v=13',
+  './app.js?v=13',
+  './manifest.webmanifest?v=13',
+  './assets/budget-mark.png?v=13',
+  './assets/app-icon.png?v=13',
+  './assets/app-icon-192.png?v=13',
+  './assets/app-icon-180.png?v=13',
+  './assets/app-icon-maskable.png?v=13',
   './assets/PretendardVariable.woff2'
 ];
 
