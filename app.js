@@ -99,7 +99,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.2';
+  var APP_VERSION = '1.1.3';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   var ui = { tab: 'home', month: todayKey(), form: null };
@@ -1036,6 +1036,16 @@
   function openSettings() {
     ui.form = { kind: 'settings', values: {} };
     renderSettings();
+    prewarmCloud();
+  }
+
+  /* v1.1.3: 설정 시트를 여는 동안 동기화 모듈을 미리 불러 둔다.
+     이렇게 해 두면 `Google로 로그인`을 누른 그 클릭 제스처 안에서 곧바로 signInWithPopup이 실행돼
+     iOS Safari(ITP)에서도 로그인 세션이 끊기지 않는다. */
+  function prewarmCloud() {
+    if (Cloud.auth || Cloud.loading) return;
+    if (Cloud.status === 'err') return;
+    Cloud.ensure().catch(function () { /* 상태 표시는 ensure 안에서 처리 */ });
   }
 
   function renderSettings() {
@@ -1059,6 +1069,8 @@
         '<button class="btn primary sm" data-act="loginEmail">로그인</button></div>' +
         '<p class="hint">이메일 로그인은 Firebase 콘솔에서 이메일/비밀번호 방식을 켠 뒤 쓸 수 있어요. 로그인 전 기록은 이 기기에만 저장돼요.</p>';
     }
+
+    prewarmCloud();
 
     openSheet(
       sheetHead('설정', '계정 · 동기화 · 데이터') +
@@ -1191,6 +1203,9 @@
     'auth/operation-not-allowed': 'Firebase 콘솔에서 이메일/비밀번호 로그인을 켜야 해요.',
     'auth/popup-blocked': '팝업이 막혔어요. 다시 눌러 주세요.',
     'auth/popup-closed-by-user': '로그인 창이 닫혔어요.',
+    'auth/cancelled-popup-request': '로그인 창이 취소됐어요. 다시 시도해 주세요.',
+    'auth/operation-not-supported-in-this-environment': '이 브라우저에서는 로그인 창을 띄울 수 없어요.',
+    'auth/web-storage-unsupported': '브라우저 쿠키·저장소가 막혀 로그인할 수 없어요. 설정에서 쿠키를 허용해 주세요.',
     'auth/unauthorized-domain': '이 주소는 Firebase 승인된 도메인이 아니에요.',
     'auth/network-request-failed': '네트워크 연결을 확인해 주세요.'
   };
@@ -1233,20 +1248,40 @@
     }
   }
 
+  /* 팝업 자체를 띄울 수 없는 환경에서만 리다이렉트로 넘어간다. */
+  var GOOGLE_REDIRECT_CODES = {
+    'auth/popup-blocked': true,
+    'auth/operation-not-supported-in-this-environment': true,
+    'auth/web-storage-unsupported': true
+  };
+
+  function googleProvider() {
+    var provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    return provider;
+  }
+
   async function doGoogle() {
     if (authBusy) return;
     authBusy = true;
     try {
-      await Cloud.ensure();
-      var provider = new firebase.auth.GoogleAuthProvider();
-      var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone;
-      var mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-      if (standalone || mobile) {
-        await Cloud.auth.signInWithRedirect(provider);
-      } else {
-        await Cloud.auth.signInWithPopup(provider);
+      /* v1.1.3: iOS Safari·홈 화면 앱에서도 팝업을 먼저 시도한다.
+         리다이렉트는 iOS Safari ITP에서 돌아올 때 로그인 세션이 끊기는 경우가 있다.
+         Cloud.ensure()는 설정 시트를 열 때 이미 불러 두었으므로, 아래 signInWithPopup은
+         사용자 클릭 제스처가 그대로 유지된 상태에서 호출된다. */
+      if (!Cloud.auth) await Cloud.ensure();
+      try {
+        await Cloud.auth.signInWithPopup(googleProvider());
+        authBusy = false;
+        if (ui.sheetMeta && ui.sheetMeta.type === 'settings') renderSettings();
+      } catch (e) {
+        var code = (e && e.code) || '';
+        if (!GOOGLE_REDIRECT_CODES[code]) throw e;
+        /* 팝업이 막힌 경우에만 구글 로그인 화면으로 이동하는 방식으로 폴백한다. */
+        showAuthError('이 브라우저에서는 로그인 창을 띄울 수 없어 Google 화면으로 이동해요. 돌아오면 자동으로 로그인돼요.');
+        await Cloud.auth.signInWithRedirect(googleProvider());
+        authBusy = false;
       }
-      authBusy = false;
     } catch (e) {
       authBusy = false;
       showAuthError(authMessage(e));
@@ -1283,7 +1318,7 @@
   }
 
   var Cloud = {
-    status: 'off', err: '', user: null, auth: null, db: null, ref: null,
+    status: 'off', err: '', redirectErr: '', user: null, auth: null, db: null, ref: null,
     loading: null, timer: null, unsub: null, lastSync: 0, startedFor: null,
 
     setStatus: function (s, err) {
@@ -1321,6 +1356,18 @@
           self.db = firebase.firestore();
           try { self.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); } catch (e) { /* 무시 */ }
           self.auth.onAuthStateChanged(function (u) { self.onUser(u); });
+          /* v1.1.3: 리다이렉트 로그인에서 돌아왔을 때의 결과·오류를 확인해 사용자에게 알린다. */
+          try {
+            self.auth.getRedirectResult().then(function (r) {
+              if (r && r.user) { self.setStatus('syncing'); }
+            }).catch(function (e) {
+              var code = (e && e.code) || '';
+              if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+              self.redirectErr = authMessage(e);
+              self.setStatus('err', self.redirectErr);
+              showAuthError(self.redirectErr);
+            });
+          } catch (e) { /* getRedirectResult 미지원 환경 */ }
           return self;
         })
         .catch(function (e) {

@@ -1,6 +1,6 @@
 # SSpay (couple-budget)
 
-성원 님과 소영 님이 함께 쓰는 **월간 현금흐름·자산 관리 가계부** PWA. v1.1.1.
+성원 님과 소영 님이 함께 쓰는 **월간 현금흐름·자산 관리 가계부** PWA. v1.1.3.
 
 - 순수 HTML/CSS/JS 단일 화면 (프레임워크 없음, 빌드 없음)
 - 로그인 전에는 `localStorage`에, 로그인하면 Firebase Firestore `budgets/couple-main`에 저장
@@ -110,7 +110,23 @@ service cloud.firestore {
 - 이메일/비밀번호 가입을 켜면 프로젝트에 누구나 계정을 만들 수 있으므로, 위처럼 **이메일 allowlist**로 묶는 것이 안전하다. 아내분 이메일을 넣고 배포하면 된다.
 - 규칙을 넓게(`request.auth != null`) 두면 로그인한 아무 계정이나 가계부를 읽을 수 있으니 권장하지 않는다.
 
-## 검증 (2026-12-01 · v1.1.1)
+## Google 로그인 (v1.1.3 · iOS Safari)
+
+iOS Safari는 ITP 때문에 `signInWithRedirect`로 돌아오면 로그인 세션이 끊기는 경우가 있다. 그래서 v1.1.3은 **팝업을 먼저 시도**한다.
+
+- 설정 시트를 열 때 `Cloud.ensure()`로 동기화 모듈을 미리 불러 둔다(`prewarmCloud`). 사용자가 `Google로 로그인`을 누른 그 클릭 제스처 안에서 곧바로 `signInWithPopup`이 실행된다.
+- `doGoogle()`은 모바일·홈 화면 앱(standalone) 여부와 상관없이 `signInWithPopup(provider)`를 먼저 호출하고, provider에 `prompt: 'select_account'`를 준다.
+- 팝업 자체를 띄울 수 없을 때(`auth/popup-blocked`, `auth/operation-not-supported-in-this-environment`, `auth/web-storage-unsupported`)만 `signInWithRedirect`로 폴백하고, 시트에 "Google 화면으로 이동해요" 안내를 띄운다.
+- `Cloud.ensure()`에서 `auth.getRedirectResult()`가 오류를 내면 `authMessage()`로 풀어 `showAuthError()`(시트 안 오류 문구, 시트가 닫혀 있으면 토스트)로 알린다.
+
+## 검증 (2026-12-01 · v1.1.3)
+
+- esprima로 `app.js`·`sw.js` 문법 검증 통과(this 환경에 node 없음), `manifest.webmanifest` JSON 유효
+- Firebase SDK를 스텁으로 바꾼 Playwright(iPhone UA 390×844) 검증 22건 통과: 설정 시트를 열면 프리웜 완료(`Cloud.auth` 존재) → 클릭 시 `signInWithPopup`(provider `google.com`, `prompt: select_account`)만 호출, 리다이렉트 0건 / `popup-blocked`·`operation-not-supported`일 때만 리다이렉트 폴백 + 안내 문구 / 창을 닫으면 폴백 없이 "로그인 창이 닫혔어요" / `getRedirectResult` 오류는 시트 안·토스트로 안내
+- 실제 Firebase SDK(10.12.5)로: 초기화·프리웜 완료, 클릭 시 클릭 제스처가 살아 있는 채 `signInWithPopup` 호출(클릭 중 SDK 추가 다운로드 0건), 콘솔·페이지 에러 0건, 캐시 `couple-budget-v1.1.3`
+- 설정 하단 `SSpay v1.1.3` 표시, 390×844에서 시트 레이아웃 넘침 없음
+
+## 예전 검증 (v1.1.1 · 2026-12-01)
 
 - `node v20.18.0 --check app.js` · `node --check sw.js` 통과(문법 오류 0건)
 - Playwright iPhone 뷰포트 390×844(로컬·라이브): `수입·고정` 탭에 납부 체크박스 0개·진행률 바 0개·"납부" 문구 0건, 고정비 부제 `월 자동이체 합계 …원`
