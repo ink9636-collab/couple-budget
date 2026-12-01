@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SSpay v1.1.10
+   SSpay v1.1.11
    부부 공유 월간 현금흐름·자산 관리 가계부
    - 생활비는 고정비(기본 생활비)에 포함, 넘긴 만큼만 변동비(생활비 추가)에 기록
    - v1.1.1: 고정비 납부 체크·진행률 제거, 항목마다 세부 내역(memo) 한 줄 표시
@@ -9,6 +9,7 @@
    - v1.1.8: 대출 안의 사용처 내역(uses) · 날짜순 상환·이자 내역(ledger)과 시작 잔액(baseBalance)
    - v1.1.9: 사용처는 내용·금액·비고 3개만, 상환 내역은 상환(−)/사용(+) 두 가지로 단순화
    - v1.1.10: 상환·사용 내역의 ± 표기와 배지·금액 색을 맞바꿈 — 상환은 +(주황), 사용은 −(파랑). 잔액 계산은 그대로
+   - v1.1.11: 주 계좌(결혼통장)의 `연결된 월별 내역`에 잔액을 움직인 수입·고정비·변동비·저축을 모두 표시
    - 탭: 홈 · 수입·고정 · 변동·자산 · 분석
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
@@ -114,7 +115,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.10';
+  var APP_VERSION = '1.1.11';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   /* v1.1.4: 홈 순자산 카드의 `대출 포함` 토글. 끄면(기본) 대출을 빼고 총 자산만 보여 준다. */
@@ -1222,12 +1223,43 @@
     var p = String(key || '').split('-');
     return Number(p[1]) + '월';
   }
-  /* 이 자산에 연결된 저축·투자, 또는 이 대출에 연결된 고정비·변동비를 모든 달에서 모은다. */
+  /* 이 자산에 연결된 저축·투자, 또는 이 대출에 연결된 고정비·변동비를 모든 달에서 모은다.
+     v1.1.11: 주 계좌(state.net.mainAssetId)를 열면 그 잔액을 실제로 움직인 내역을 모두 모은다 —
+     수입은 +(입금), 고정비·변동비는 −(출금), 저축·투자는 입금·매수 −/회수·매도 +.
+     이월금(kind 'carry')은 이미 통장에 있던 돈이라 잔액을 움직이지 않으므로 뺀다(itemAssetDelta와 같은 규칙). */
   function linkedRows(kind, id) {
     var out = [];
     if (!id) return out;
+    var main = kind === 'asset' && isMainAsset(id);
     Object.keys(state.months || {}).forEach(function (ym) {
       var m = state.months[ym] || {};
+      if (kind === 'asset' && main) {
+        arr(m.incomes).forEach(function (x) {
+          var amt = Number(x.amount) || 0;
+          if (x.kind === 'carry' || !amt) return;
+          out.push({ ym: ym, item: x, ord: 0, label: '수입',
+                     sub: '입금 · ' + catLabel('income', x.kind), dir: 'up' });
+        });
+        /* 생활비(living)는 normalize에서 고정비로 합쳐지지만, 옛 기록도 빠지지 않게 함께 훑는다. */
+        [['fixed', '고정비'], ['living', '생활비'], ['variable', '변동비']].forEach(function (pair) {
+          arr(m[pair[0]]).forEach(function (x) {
+            var amt = Number(x.amount) || 0;
+            if (!amt) return;
+            out.push({ ym: ym, item: x, ord: 1, label: pair[1],
+                       sub: '출금 · ' + catLabel(pair[0], x.cat), dir: 'down' });
+          });
+        });
+        arr(m.savings).forEach(function (x) {
+          var amt = Number(x.amount) || 0;
+          /* 대상 자산이 주 계좌 자신이면 들어오고 나가는 돈이 서로 상쇄돼 잔액이 그대로다 — 넣지 않는다. */
+          if (!amt || String(x.targetAssetId || '') === id) return;
+          var withdraw = x.flow === 'withdraw';
+          out.push({ ym: ym, item: x, ord: 2, label: '저축·투자',
+                     sub: (withdraw ? '회수·매도' : '입금·매수') + ' · ' + catLabel('saving', x.kind),
+                     dir: withdraw ? 'up' : 'down' });
+        });
+        return;
+      }
       if (kind === 'asset') {
         arr(m.savings).forEach(function (x) {
           if (String(x.targetAssetId || '') !== id) return;
@@ -1246,14 +1278,18 @@
         });
       }
     });
+    /* 최신 월 우선, 같은 달에서는 수입 → 지출 → 저축 차례, 그 안에서 최근에 넣은 것부터. */
     out.sort(function (a, b) {
       if (a.ym !== b.ym) return a.ym < b.ym ? 1 : -1;
+      var ao = a.ord == null ? 0 : a.ord, bo = b.ord == null ? 0 : b.ord;
+      if (ao !== bo) return ao - bo;
       return (Number(b.item.createdAt) || 0) - (Number(a.item.createdAt) || 0);
     });
     return out;
   }
   function linkedSectionHTML(kind, id) {
     var rows = linkedRows(kind, id);
+    var main = kind === 'asset' && isMainAsset(id);
     var body = rows.length
       ? rows.map(function (r, i) {
         var amt = Number(r.item.amount) || 0;
@@ -1265,10 +1301,12 @@
           '<div class="hr ' + r.dir + '"><b>' + val + '</b><span class="hs">' + note + '</span></div>' +
         '</div>';
       }).join('')
-      : '<p class="histempty">' + esc(kind === 'asset'
-        ? '이 자산에 연결한 저축·투자 내역이 아직 없어요'
-        : '이 대출에 연결한 고정비·변동비 내역이 아직 없어요') + '</p>';
-    return '<div class="histsec" data-hist="linked-sec"><div class="histhd"><b>연결된 월별 내역</b><span>' + rows.length + '건</span></div>' + body + '</div>';
+      : '<p class="histempty">' + esc(kind !== 'asset'
+        ? '이 대출에 연결한 고정비·변동비 내역이 아직 없어요'
+        : (main ? '주 계좌 잔액을 움직인 수입·지출 내역이 아직 없어요'
+                : '이 자산에 연결한 저축·투자 내역이 아직 없어요')) + '</p>';
+    return '<div class="histsec" data-hist="linked-sec"><div class="histhd"><b>연결된 월별 내역</b><span>' +
+      (main ? '주 계좌 · ' : '') + rows.length + '건</span></div>' + body + '</div>';
   }
   function historySectionHTML(kind, item) {
     var list = (item && Array.isArray(item.history)) ? item.history.slice() : [];
