@@ -1,8 +1,9 @@
 /* ==========================================================================
-   SSpay v1.1.1
+   SSpay v1.1.2
    부부 공유 월간 현금흐름·자산 관리 가계부
    - 생활비는 고정비(기본 생활비)에 포함, 넘긴 만큼만 변동비(생활비 추가)에 기록
    - v1.1.1: 고정비 납부 체크·진행률 제거, 항목마다 세부 내역(memo) 한 줄 표시
+   - v1.1.2: 투자 자산의 투자금(principal)과 수익률(%) · 분석 탭 투자 수익 요약
    - 탭: 홈 · 수입·고정 · 변동·자산 · 분석
    - localStorage 저장 · Google/이메일 로그인 시 Firestore(budgets/couple-main) 동기화
    - 외부 의존성 없음(파이어베이스 SDK만 로그인할 때 지연 로드)
@@ -21,6 +22,18 @@
   function parseMoney(v) { var d = String(v == null ? '' : v).replace(/[^\d]/g, ''); return d ? Number(d) : 0; }
   function ratio(part, total) { return total > 0 ? Math.max(0, Math.min(100, (part / total) * 100)) : 0; }
   function pctText(part, total) { var r = ratio(part, total); return (r > 0 && r < 1) ? '1%미만' : Math.round(r) + '%'; }
+  /* v1.1.2: 수익률은 부호를 붙여 보여 준다. (+24.0% / −8.3%) */
+  function signedPct(v) {
+    if (!isFinite(v)) return '';
+    if (!v) return '0.0%';
+    var a = Math.abs(v);
+    var n = a >= 999.95 ? num(Math.round(a)) : (a >= 100 ? a.toFixed(0) : a.toFixed(1));
+    return (v > 0 ? '+' : '−') + n + '%';
+  }
+  function signedMoney(v) {
+    if (!v) return '0원';
+    return (v > 0 ? '+' : '−') + num(Math.abs(v)) + '원';
+  }
   function shiftMonth(key, delta) {
     var p = key.split('-'); var d = new Date(Number(p[0]), Number(p[1]) - 1 + delta, 1);
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
@@ -86,7 +99,7 @@
 
   /* ── 상태 ─────────────────────────────────────────────────────────────── */
   var LS_KEY = 'coupleBudget.state.v1';
-  var APP_VERSION = '1.1.1';
+  var APP_VERSION = '1.1.2';
   var AXIS_COL = { income: '#0F1729', fixed: '#94A3B8', variable: '#F2B26B', saving: '#6E8FE8' };
   var state = null;
   var ui = { tab: 'home', month: todayKey(), form: null };
@@ -103,6 +116,10 @@
     if ('balance' in o) o.balance = Number(o.balance) || 0;
     if ('monthly' in o) o.monthly = Number(o.monthly) || 0;
     o.memo = typeof o.memo === 'string' ? o.memo : '';
+    /* v1.1.2: 투자금(principal)은 숫자로만 보존하고 음수·문자는 0으로 막는다. */
+    if ('principal' in o) o.principal = Math.max(0, Number(o.principal) || 0);
+    /* v1.1.2: 저축·투자에 연결한 자산 id(없으면 빈 문자열) */
+    o.targetAssetId = typeof o.targetAssetId === 'string' ? o.targetAssetId : '';
     /* v1.1.1: 납부 체크를 화면에서 없앴지만, 예전 저장 데이터의 paid 값은 그대로 보존한다. */
     o.paid = !!o.paid;
     o.createdAt = Number(o.createdAt) || 0;
@@ -115,7 +132,11 @@
     s.meta = Object.assign({ updatedAt: 0, sample: false }, s.meta || {});
     s.net = s.net || {};
     s.net.debts = arr(s.net.debts).map(normItem);
-    s.net.assets = arr(s.net.assets).map(normItem);
+    s.net.assets = arr(s.net.assets).map(function (a) {
+      var o = normItem(a);
+      o.principal = Math.max(0, Number(o.principal) || 0);
+      return o;
+    });
     s.months = (s.months && typeof s.months === 'object') ? s.months : {};
     Object.keys(s.months).forEach(function (k) {
       var m = s.months[k] || {};
@@ -174,97 +195,11 @@
     state.meta.sample = false;
   }
 
-  /* ── 예시 데이터 ──────────────────────────────────────────────────────── */
-  /* 최근 4개월치(이번 달 포함)를 넣어 분석 탭의 추이 차트가 바로 보이게 한다. */
-  function seedState() {
-    var cur = todayKey();
-    var today = new Date().getDate();
-
-    function mk(key, day, hour) {
-      var p = key.split('-');
-      var last = new Date(Number(p[0]), Number(p[1]), 0).getDate();
-      var d = key === cur ? Math.max(1, Math.min(today, day)) : Math.min(day, last);
-      return new Date(Number(p[0]), Number(p[1]) - 1, d, hour == null ? 10 : hour, 0, 0, 0).getTime();
-    }
-
-    function buildMonth(key, o) {
-      function t(day, hour) { return mk(key, day, hour); }
-      var m = {
-        budget: 0,
-        memo: '',
-        incomes: [
-          { id: uid(), name: '성원 월급', amount: o.me, owner: 'me', kind: 'salary', memo: '플랩풋볼 급여 · 25일 입금', createdAt: t(1, 9) },
-          { id: uid(), name: '소영 월급', amount: o.wife, owner: 'wife', kind: 'salary', memo: '급여 · 25일 입금', createdAt: t(1, 9) }
-        ],
-        fixed: [
-          { id: uid(), name: '월세', amount: 900000, cat: 'housing', owner: 'joint', memo: '집주인 계좌로 자동이체', createdAt: t(1, 10) },
-          { id: uid(), name: '기본 생활비', amount: o.living, cat: 'living', owner: 'joint', memo: '공동 계좌 · 식비·생활용품', createdAt: t(1, 10) },
-          { id: uid(), name: '통신비', amount: 132000, cat: 'telecom', owner: 'joint', memo: '통신비 · 인터넷', createdAt: t(2, 10) },
-          { id: uid(), name: '넷플릭스 · 유튜브', amount: 21500, cat: 'sub', owner: 'joint', memo: '구독 · 넷플릭스 + 유튜브', createdAt: t(2, 10) },
-          { id: uid(), name: '실손보험', amount: 214000, cat: 'insurance', owner: 'me', memo: '보험 · 성원 계좌', createdAt: t(2, 10) },
-          { id: uid(), name: '신용대출 상환', amount: 617000, cat: 'loan', owner: 'me', memo: '성원 계좌 자동이체', createdAt: t(3, 10) },
-          { id: uid(), name: '자동차 할부', amount: 285000, cat: 'loan', owner: 'wife', memo: '소영 계좌 자동이체', createdAt: t(3, 10) }
-        ],
-        living: [],
-        variable: (o.variable || []).map(function (v) {
-          return { id: uid(), name: v[0], amount: v[1], cat: v[2], createdAt: t(v[3] || 8, v[4] || 13), memo: v[5] || '' };
-        }),
-        savings: [
-          { id: uid(), name: '주택청약', amount: 200000, kind: 'housing', owner: 'joint', memo: '청약저축 · 매달 자동이체', createdAt: t(1, 9) },
-          { id: uid(), name: '적금', amount: 500000, kind: 'save', owner: 'me', memo: '우리은행 적금 · 5일', createdAt: t(1, 9) },
-          { id: uid(), name: 'ETF 자동매수', amount: 300000, kind: 'invest', owner: 'me', memo: '증권 계좌 자동매수', createdAt: t(1, 9) }
-        ]
-      };
-      if (o.extra) {
-        m.incomes.push({ id: uid(), name: '부수입', amount: o.extra, owner: 'me', kind: 'extra', createdAt: t(5, 20) });
-      }
-      return m;
-    }
-
-    var months = {};
-    months[shiftMonth(cur, -3)] = buildMonth(shiftMonth(cur, -3), {
-      me: 4650000, wife: 2980000, living: 1080000,
-      variable: [['부모님 용돈', 150000, 'family', 12]]
-    });
-    months[shiftMonth(cur, -2)] = buildMonth(shiftMonth(cur, -2), {
-      me: 4700000, wife: 3010000, living: 1100000,
-      variable: [['명절 선물', 180000, 'gift', 9], ['치과 치료', 250000, 'living', 17]]
-    });
-    months[shiftMonth(cur, -1)] = buildMonth(shiftMonth(cur, -1), {
-      me: 4700000, wife: 3010000, living: 1150000,
-      variable: [['친구 결혼식 축의금', 200000, 'event', 11], ['외식·배달', 120000, 'living', 19]]
-    });
-    months[cur] = buildMonth(cur, {
-      me: 4820000, wife: 3140000, living: 1200000, extra: 180000,
-      variable: [
-        ['부모님 생신', 300000, 'family', 3, 13, '현금 · 직접 전달'],
-        ['친구 결혼식 축의금', 200000, 'event', 5, 13, '계좌 이체'],
-        ['외식·배달', 180000, 'living', 6, 13, '카드 결제'],
-        ['생활용품 추가', 68000, 'living', 8, 13, '이마트 · 다이소']
-      ]
-    });
-
-    return normalize({
-      v: 2,
-      meta: { updatedAt: 0, sample: true },
-      months: months,
-      net: {
-        debts: [
-          { id: uid(), name: '신용대출', balance: 18400000, monthly: 617000, rate: '5.4' },
-          { id: uid(), name: '자동차 할부', balance: 6800000, monthly: 285000, rate: '3.9' }
-        ],
-        assets: [
-          { id: uid(), name: '예금', amount: 14500000, kind: 'deposit' },
-          { id: uid(), name: '청약저축', amount: 4800000, kind: 'housing' },
-          { id: uid(), name: '주식 · ETF', amount: 7600000, kind: 'invest' },
-          { id: uid(), name: '연금저축', amount: 3200000, kind: 'pension' }
-        ]
-      }
-    });
-  }
-
   function emptyState() {
-    var s = normalize({ v: 1, meta: { updatedAt: Date.now(), sample: false }, months: {}, net: { debts: [], assets: [] } });
+    /* v1.1.2: 예시 데이터 없이 빈 가계부로 시작한다.
+       updatedAt 0 = 이 기기에서 아직 아무것도 고치지 않은 상태 →
+       로그인하면 클라우드 기록을 먼저 받아오고, 빈 가계부로 덮어쓰지 않는다. */
+    var s = normalize({ v: 1, meta: { updatedAt: 0, sample: false }, months: {}, net: { debts: [], assets: [] } });
     s.months[ui.month] = emptyMonth();
     return s;
   }
@@ -293,6 +228,50 @@
     var debts = sumBy(state.net.debts, 'balance');
     var monthly = sumBy(state.net.debts, 'monthly');
     return { assets: assets, debts: debts, monthly: monthly, net: assets - debts, debtCount: state.net.debts.length };
+  }
+
+  /* v1.1.2: 투자금(principal)이 있는 투자 자산만 모아 평가 손익을 계산한다. */
+  function investStat(x) {
+    var p = Number(x.principal) > 0 ? Number(x.principal) : 0;
+    var now = Number(x.amount) || 0;
+    var diff = now - p;
+    return {
+      principal: p, now: now, diff: diff,
+      pct: p > 0 ? (diff / p) * 100 : 0,
+      dir: diff > 0 ? 'up' : (diff < 0 ? 'down' : 'flat')
+    };
+  }
+  function investTotals() {
+    var list = arr(state.net.assets).filter(function (a) {
+      return a.kind === 'invest' && Number(a.principal) > 0;
+    });
+    var principal = 0, now = 0;
+    list.forEach(function (a) { principal += Number(a.principal) || 0; now += Number(a.amount) || 0; });
+    var diff = now - principal;
+    return {
+      list: list, count: list.length, principal: principal, now: now, diff: diff,
+      pct: principal > 0 ? (diff / principal) * 100 : 0,
+      dir: diff > 0 ? 'up' : (diff < 0 ? 'down' : 'flat')
+    };
+  }
+
+  function linkedAsset(id) {
+    if (!id) return null;
+    return arr(state.net.assets).filter(function (a) { return a.id === id; })[0] || null;
+  }
+  /* 저축·투자와 연결된 자산의 잔액을 같은 차액만큼 움직인다. 투자 자산이면 투자금도 함께. */
+  function shiftAsset(assetId, delta) {
+    var a = linkedAsset(assetId);
+    if (!a || !delta) return false;
+    a.amount = Math.max(0, (Number(a.amount) || 0) + delta);
+    if (a.kind === 'invest' && Number(a.principal) > 0) {
+      a.principal = Math.max(0, (Number(a.principal) || 0) + delta);
+    }
+    return true;
+  }
+  function assetName(id) {
+    var a = linkedAsset(id);
+    return a ? (a.name || '이름 없음') : '';
   }
 
   function monthSummary(key) {
@@ -401,16 +380,11 @@
     var net = netTotals();
     var blank = !c.income && !c.fixed && !c.variable && !c.saving &&
       !state.net.debts.length && !state.net.assets.length;
-    if (blank) return (state.meta.sample ? demoBanner() : '') + heroHTML(c) + startCardHTML();
-    return (state.meta.sample ? demoBanner() : '') +
-      heroHTML(c) +
+    if (blank) return heroHTML(c) + startCardHTML();
+    return heroHTML(c) +
       axesHTML(c) +
       variableCardHTML(m, c) +
       netCardHTML(net);
-  }
-
-  function demoBanner() {
-    return '<div class="demo">' + ICON.info + '예시 데이터로 둘러보는 중이에요<button data-act="clearSample">비우기</button></div>';
   }
 
   /* ── 뷰: 수입·고정 ────────────────────────────────────────────────────── */
@@ -451,6 +425,12 @@
     '</section>';
   }
 
+  /* 자산 섹션 부제: 투자 수익률이 있으면 함께 적는다 */
+  function invSub() {
+    var inv = investTotals();
+    return inv.count ? ' · 투자 ' + signedPct(inv.pct) : '';
+  }
+
   /* ── 뷰: 변동·자산 ────────────────────────────────────────────────────── */
   function variableRow(x) {
     return '<button class="row" data-act="edit" data-kind="variable" data-id="' + x.id + '">' +
@@ -461,10 +441,12 @@
     '</button>';
   }
   function savingRow(x) {
+    var link = x.targetAssetId ? assetName(x.targetAssetId) : '';
     return '<button class="row" data-act="edit" data-kind="saving" data-id="' + x.id + '">' +
       rowIcon('bank') +
       '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + memoLine(x) +
-        '<span class="s">' + catTag('saving', x.kind) + ownerTag(x.owner) + '</span></span>' +
+        '<span class="s">' + catTag('saving', x.kind) + ownerTag(x.owner) +
+          (link ? '<span class="tag linktag">↔ ' + esc(link) + '</span>' : '') + '</span></span>' +
       '<span class="amt">' + num(x.amount) + '</span>' +
     '</button>';
   }
@@ -480,9 +462,14 @@
     '</button>';
   }
   function assetRow(x) {
+    var st = x.kind === 'invest' ? investStat(x) : null;
+    var inv = (st && st.principal > 0)
+      ? '<span class="inv ' + st.dir + '">투자금 ' + num(st.principal) + ' · ' + signedPct(st.pct) + '</span>'
+      : '';
     return '<button class="row" data-act="edit" data-kind="asset" data-id="' + x.id + '">' +
       rowIcon('bank') +
-      '<span class="tx"><span class="t">' + esc(x.name) + '</span><span class="s">' + catTag('asset', x.kind) + '</span></span>' +
+      '<span class="tx"><span class="t">' + esc(x.name) + '</span>' + inv + memoLine(x) +
+        '<span class="s">' + catTag('asset', x.kind) + '</span></span>' +
       '<span class="amt">' + num(x.amount) + '</span>' +
     '</button>';
   }
@@ -522,7 +509,7 @@
     '</section>' +
 
     '<section class="sec">' +
-      '<div class="sech"><div><h2>자산</h2><p class="sub">합계 ' + won(net.assets) + '</p></div>' +
+      '<div class="sech"><div><h2>자산</h2><p class="sub">합계 ' + won(net.assets) + invSub() + '</p></div>' +
         '<button class="plus" data-act="add" data-kind="asset" aria-label="자산 추가">' + ICON.plus + '</button></div>' +
       '<div class="card">' + (state.net.assets.length ? state.net.assets.map(assetRow).join('') : emptyBox('등록된 자산이 없어요', '예금·청약·투자 잔액을 적어 두세요')) + '</div>' +
     '</section>';
@@ -692,6 +679,16 @@
     var rows = list.map(function (g) {
       return shareRowHTML(catLabel('asset', g.k), g.v, net.assets > 0 ? Math.round(ratio(g.v, net.assets)) : 0, AXIS_COL.saving);
     }).join('');
+    var inv = investTotals();
+    /* v1.1.2: 투자금을 넣어 둔 투자 자산이 있으면 총 투자금 · 현재 평가액 · 수익률을 함께 보여 준다. */
+    var invHTML = inv.count ? '<div class="subsplit">' +
+        '<div class="ss-top"><span><b>투자 수익</b></span><span>투자 자산 ' + inv.count + '건</span></div>' +
+        '<div class="nw invnw">' +
+          '<div class="nwrow"><span>총 투자금</span><b>' + won(inv.principal) + '</b></div>' +
+          '<div class="nwrow"><span>현재 평가액</span><b>' + won(inv.now) + '</b></div>' +
+          '<div class="nwrow sum"><span>평가 손익</span><b class="' + inv.dir + '">' + signedMoney(inv.diff) + '<em>' + signedPct(inv.pct) + '</em></b></div>' +
+        '</div>' +
+      '</div>' : '';
     return '<section class="sec"><div class="sech"><div><h2>순자산 · 대출</h2><p class="sub">지금 있는 돈 기준</p></div></div>' +
       '<div class="card">' +
         '<div class="bignum"><b class="' + (net.net < 0 ? 'over' : '') + '">' + num(net.net) + '</b><span>원 순자산</span></div>' +
@@ -700,6 +697,7 @@
           '<div class="nwrow debt"><span>총 부채</span><b>−' + num(net.debts) + '원</b></div>' +
           '<div class="nwrow"><span>월 상환 합계</span><b>' + won(net.monthly) + '</b></div>' +
         '</div>' +
+        invHTML +
         (rows ? '<div class="subsplit"><div class="ss-top"><span><b>자산 구성</b></span><span>' + state.net.assets.length + '건</span></div><div class="shares">' + rows + '</div></div>' : '') +
       '</div></section>';
   }
@@ -727,7 +725,7 @@
     var cur = ui.month === todayKey();
     el.hdr.innerHTML =
       '<div class="hdr-top">' +
-        '<img class="mark" src="./assets/budget-mark.png?v=2" alt="SSpay" width="32" height="32" decoding="async">' +
+        '<img class="mark" src="./assets/budget-mark.png?v=5" alt="SSpay" width="32" height="32" decoding="async">' +
         '<div class="brand"><h1>SSpay</h1><p>둘이 함께 쓰는 돈</p></div>' +
         '<button class="gear" data-act="settings" aria-label="설정">' + ICON.tune + '</button>' +
       '</div>' +
@@ -789,7 +787,6 @@
     ui.form = null;
     ui.sheetMeta = null;
     delArmed = false;
-    restoreArmed = 0;
     authBusy = false;
   }
   function sheetHead(title, sub) {
@@ -800,15 +797,16 @@
 
   /* ── 입력 필드 ────────────────────────────────────────────────────────── */
   function fieldHTML(f, value) {
+    var hint = f.hint ? '<p class="hint">' + esc(f.hint) + '</p>' : '';
     if (f.t === 'pick') {
       return '<div class="field"><label>' + esc(f.l) + '</label><div class="chips">' +
         f.opts.map(function (o) {
-          return '<button type="button" class="chip' + (o.v === value ? ' on' : '') + '" data-act="pick" data-key="' + f.k + '" data-val="' + o.v + '">' + esc(o.l) + '</button>';
-        }).join('') + '</div></div>';
+          return '<button type="button" class="chip' + (o.v === value ? ' on' : '') + '" data-act="pick" data-key="' + f.k + '" data-val="' + esc(o.v) + '">' + esc(o.l) + '</button>';
+        }).join('') + '</div>' + hint + '</div>';
     }
     if (f.t === 'money') {
       return '<div class="field"><label>' + esc(f.l) + '</label>' +
-        '<input class="inp money" data-k="' + f.k + '" data-money="1" inputmode="numeric" autocomplete="off" placeholder="0" value="' + (value ? num(value) : '') + '"></div>';
+        '<input class="inp money" data-k="' + f.k + '" data-money="1" inputmode="numeric" autocomplete="off" placeholder="0" value="' + (value ? num(value) : '') + '">' + hint + '</div>';
     }
     if (f.t === 'area') {
       return '<div class="field"><label>' + esc(f.l) + '</label>' +
@@ -857,13 +855,15 @@
     },
     saving: {
       title: '저축·투자 추가', editTitle: '저축·투자 수정', sub: '모으는 돈', list: 'savings', local: true,
-      defaults: function () { return { name: '', amount: 0, kind: 'save', owner: 'joint', memo: '' }; },
+      defaults: function () { return { name: '', amount: 0, kind: 'save', owner: 'joint', memo: '', targetAssetId: '' }; },
       fields: [
         { k: 'name', l: '이름', t: 'text', ph: '예: 적금' },
         { k: 'amount', l: '금액', t: 'money' },
         { k: 'memo', l: '세부 내역 (선택)', t: 'text', ph: '예: 우리은행 적금 · 매달 5일', max: 40 },
         { k: 'kind', l: '종류', t: 'pick', opts: optsOf('saving') },
-        { k: 'owner', l: '대상', t: 'pick', opts: OWNER_OPTS }
+        { k: 'owner', l: '대상', t: 'pick', opts: OWNER_OPTS },
+        { k: 'targetAssetId', l: '연결할 자산 (선택)', t: 'pick', opts: [],
+          hint: '연결하면 이 금액만큼 자산 잔액도 함께 바뀌어요' }
       ],
       needName: true, needAmount: 'amount'
     },
@@ -880,15 +880,49 @@
     },
     asset: {
       title: '자산 추가', editTitle: '자산 수정', sub: '지금 있는 돈', list: 'assets', local: false,
-      defaults: function () { return { name: '', amount: 0, kind: 'deposit' }; },
+      defaults: function () { return { name: '', amount: 0, principal: 0, kind: 'deposit' }; },
       fields: [
-        { k: 'name', l: '이름', t: 'text', ph: '예: 예금' },
+        { k: 'name', l: '이름', t: 'text', ph: '예: 주식 · ETF' },
         { k: 'amount', l: '금액', t: 'money' },
-        { k: 'kind', l: '종류', t: 'pick', opts: optsOf('asset') }
+        { k: 'kind', l: '분류', t: 'pick', opts: optsOf('asset') }
       ],
       needName: true, needAmount: 'amount'
     }
   };
+
+  /* v1.1.2: 분류가 '투자'이면 금액 칸은 '현재 금액'이 되고 '투자금 (선택)' 칸이 함께 나온다. */
+  var ASSET_PRINCIPAL_FIELD = {
+    k: 'principal', l: '투자금 (선택)', t: 'money',
+    hint: '넣은 원금을 적어 두면 지금 금액과 비교해 수익률을 계산해요'
+  };
+  /* '연결할 자산' 칩: 연결 안 함 + 지금 등록된 자산 */
+  function assetLinkOpts() {
+    var opts = [{ v: '', l: '연결 안 함' }];
+    arr(state.net.assets).forEach(function (a) {
+      opts.push({ v: a.id, l: a.name || '이름 없음' });
+    });
+    return opts;
+  }
+  function fieldsOf(kind, values) {
+    var conf = ITEM_CONF[kind];
+    if (kind === 'saving') {
+      return conf.fields.map(function (f) {
+        return f.k === 'targetAssetId' ? Object.assign({}, f, { opts: assetLinkOpts() }) : f;
+      });
+    }
+    if (kind !== 'asset') return conf.fields.slice();
+    var invest = (values && values.kind) === 'invest';
+    var out = [];
+    conf.fields.forEach(function (f) {
+      if (f.k === 'amount') {
+        out.push(Object.assign({}, f, { l: invest ? '현재 금액' : '금액' }));
+        if (invest) out.push(ASSET_PRINCIPAL_FIELD);
+        return;
+      }
+      out.push(f);
+    });
+    return out;
+  }
 
   function storeFor(conf) { return conf.local ? state.months[ui.month] : state.net; }
 
@@ -902,10 +936,10 @@
     ui.form = { kind: kind, id: id || null, values: v };
     delArmed = false;
 
-    var body = conf.fields.map(function (f) { return fieldHTML(f, v[f.k]); }).join('');
+    var body = fieldsOf(kind, v).map(function (f) { return fieldHTML(f, v[f.k]); }).join('');
     openSheet(
       sheetHead(cur ? conf.editTitle : conf.title, cur ? '내용을 고쳐 저장하세요' : conf.sub) +
-      '<div class="sheet-body">' + body +
+      '<div class="sheet-body"><div id="formFields">' + body + '</div>' +
         '<p class="err" id="formErr" hidden></p>' +
         '<div class="formbtns">' +
           '<button class="btn ghost" data-act="close">취소</button>' +
@@ -926,14 +960,28 @@
     box.scrollIntoView({ block: 'nearest' });
   }
 
+  /* 입력 중인 값을 ui.form.values로 모은다 (분류를 바꿔 칸이 다시 그려질 때 값이 날아가지 않게) */
+  function syncFormInputs() {
+    if (!ui.form) return;
+    $$('[data-k]', el.sheet).forEach(function (inp) {
+      ui.form.values[inp.dataset.k] = inp.dataset.money === '1' ? parseMoney(inp.value) : String(inp.value).trim();
+    });
+  }
+
+  /* 분류 선택에 따라 금액 라벨·투자금 칸을 다시 그린다 */
+  function renderFormFields() {
+    var box = $('#formFields', el.sheet);
+    if (!box || !ui.form) return;
+    var v = ui.form.values;
+    box.innerHTML = fieldsOf(ui.form.kind, v).map(function (f) { return fieldHTML(f, v[f.k]); }).join('');
+  }
+
   function saveItem() {
     var f = ui.form;
     if (!f || !f.kind) return;
     var conf = ITEM_CONF[f.kind];
+    syncFormInputs();
     var vals = Object.assign({}, f.values);
-    $$('[data-k]', el.sheet).forEach(function (inp) {
-      vals[inp.dataset.k] = inp.dataset.money === '1' ? parseMoney(inp.value) : String(inp.value).trim();
-    });
     if (conf.needName && !vals.name) { formError('이름을 입력해 주세요.'); return; }
     if (conf.needAmount && !(Number(vals[conf.needAmount]) > 0)) { formError('금액을 입력해 주세요.'); return; }
     if (f.kind === 'debt') {
@@ -941,17 +989,33 @@
       vals.monthly = Number(vals.monthly) || 0;
       vals.rate = String(vals.rate || '').trim();
     }
+    if (f.kind === 'asset') {
+      /* 투자 분류일 때만 투자금을 남긴다. 다른 분류로 바꾸면 0으로 지운다. */
+      vals.principal = vals.kind === 'invest' ? Math.max(0, Number(vals.principal) || 0) : 0;
+    }
     var store = storeFor(conf);
     var list = store[conf.list];
-    if (f.id) {
-      var it = list.filter(function (x) { return x.id === f.id; })[0];
-      if (!it) { closeSheet(); return; }
-      Object.assign(it, vals);
-    } else {
-      list.push(Object.assign({ id: uid(), createdAt: Date.now() }, vals));
+    var before = f.id ? list.filter(function (x) { return x.id === f.id; })[0] : null;
+    if (f.id && !before) { closeSheet(); return; }
+    var linked = false;
+    if (f.kind === 'saving') {
+      /* v1.1.2: 연결한 자산에는 이 저축·투자의 차액만큼 잔액을 더하거나 뺀다. */
+      vals.targetAssetId = String(vals.targetAssetId || '');
+      var prevId = before ? String(before.targetAssetId || '') : '';
+      var prevAmount = before ? (Number(before.amount) || 0) : 0;
+      var nextAmount = Number(vals.amount) || 0;
+      if (prevId && prevId !== vals.targetAssetId) {
+        if (shiftAsset(prevId, -prevAmount)) linked = true;
+      }
+      if (vals.targetAssetId) {
+        var delta = vals.targetAssetId === prevId ? nextAmount - prevAmount : nextAmount;
+        if (shiftAsset(vals.targetAssetId, delta)) linked = true;
+      }
     }
+    if (before) Object.assign(before, vals);
+    else list.push(Object.assign({ id: uid(), createdAt: Date.now() }, vals));
     touch(); save(); paint(); closeSheet();
-    toast(f.id ? '수정했어요' : '추가했어요');
+    toast(linked ? '자산 잔액에도 함께 반영했어요' : (f.id ? '수정했어요' : '추가했어요'));
   }
 
   /* ── 설정 시트 ────────────────────────────────────────────────────────── */
@@ -1001,11 +1065,7 @@
       '<div class="sheet-body">' +
         '<div class="set-sec"><h4>계정</h4><div class="set-card">' + account + '</div></div>' +
         '<div class="set-sec"><h4>데이터</h4><div class="set-card" style="padding:12px">' +
-          '<button class="danger-link" data-act="clearSample">예시 데이터 비우기<span>샘플을 지우고 빈 가계부로 시작해요</span></button>' +
-          '<button class="danger-link" data-act="restoreSample" style="margin-top:8px">예시 데이터 다시 넣기<span>' +
-            (state.meta.sample ? '지금 예시 데이터를 처음 상태로 되돌려요' : '지금 기록을 지우고 예시 데이터를 처음 상태로 넣어요') +
-          '</span></button>' +
-          '<p class="hint">기록은 이 기기에 저장되고, 로그인하면 클라우드에도 함께 저장돼요. 예시 데이터는 둘의 가계부에 올라가지 않아요.</p>' +
+          '<p class="hint" style="margin:0">기록은 이 기기에 저장되고, 로그인하면 클라우드에도 함께 저장돼요.</p>' +
         '</div></div>' +
         '<p class="about">SSpay v' + APP_VERSION + ' · 부부 공유 가계부</p>' +
       '</div>',
@@ -1015,8 +1075,6 @@
 
   /* ── 이벤트 ───────────────────────────────────────────────────────────── */
   var delArmed = false;
-  var clearArmed = 0;
-  var restoreArmed = 0;
   var authBusy = false;
 
   function moveMonth(delta) {
@@ -1072,7 +1130,12 @@
         if (!ui.form) return;
         var key = target.getAttribute('data-key');
         var val = target.getAttribute('data-val');
+        syncFormInputs();
         ui.form.values[key] = val;
+        if (ui.form.kind === 'asset' && key === 'kind') {
+          renderFormFields();
+          return;
+        }
         $$('.chip[data-key="' + key + '"]', el.sheet).forEach(function (c) {
           c.classList.toggle('on', c.getAttribute('data-val') === val);
         });
@@ -1091,26 +1154,6 @@
         return;
       }
       case 'copyFixed': copyPrevFixed(); return;
-      case 'clearSample': {
-        if (Date.now() - clearArmed > 3000) {
-          clearArmed = Date.now();
-          toast('한 번 더 누르면 예시 데이터를 지워요');
-          return;
-        }
-        clearArmed = 0;
-        var clearIt = async function () {
-          if (Cloud.user && Cloud.ref) {
-            var loaded = await Cloud.pullRemote();
-            if (loaded) { closeSheet(); toast('클라우드 가계부를 불러왔어요'); return; }
-          }
-          state = emptyState();
-          save(); paint({ top: 0 }); closeSheet();
-          toast('빈 가계부로 시작해요');
-        };
-        clearIt();
-        return;
-      }
-      case 'restoreSample': restoreSample(); return;
       case 'syncNow': Cloud.syncNow(); return;
       case 'logout': doLogout(); return;
       case 'loginGoogle': doGoogle(); return;
@@ -1120,63 +1163,18 @@
     }
   }
 
-  /* 예시 데이터 다시 넣기 — 지금 기록을 덮을 수 있으니 두 번 눌러 확인한다 */
-  function isEmptyLedger() {
-    var net = state.net || {};
-    if (arr(net.debts).length || arr(net.assets).length) return false;
-    var keys = Object.keys(state.months || {});
-    for (var i = 0; i < keys.length; i++) {
-      var m = state.months[keys[i]];
-      if (!m) continue;
-      if (Number(m.budget) || m.memo) return false;
-      if (m.incomes.length || m.fixed.length || m.living.length || m.variable.length || m.savings.length) return false;
-    }
-    return true;
-  }
-
-  function applySample() {
-    state = seedState();
-    ui.tab = 'home';
-    ui.month = todayKey();
-    ensureMonth(ui.month);
-    saveLocal();
-    paint({ top: 0 });
-    closeSheet();
-    toast('예시 데이터를 다시 넣었어요');
-  }
-
-  function restoreSample() {
-    if (!state.meta.sample && !isEmptyLedger()) {
-      if (Date.now() - restoreArmed > 3000) {
-        restoreArmed = Date.now();
-        toast('한 번 더 누르면 지금 기록이 예시 데이터로 바뀌어요');
-        return;
-      }
-    }
-    restoreArmed = 0;
-    if (Cloud.user) {
-      // 둘의 가계부에 이미 기록이 있으면 예시 데이터로 덮지 않는다.
-      Cloud.pullRemote().then(function (had) {
-        if (had && !isEmptyLedger()) {
-          toast('둘의 가계부에 기록이 있어서 예시 데이터를 넣지 않았어요');
-          return;
-        }
-        applySample();
-      }).catch(function () {
-        toast('가계부를 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요');
-      });
-      return;
-    }
-    applySample();
-  }
-
   function deleteCurrent() {
     var f = ui.form;
     var conf = ITEM_CONF[f.kind];
     var store = storeFor(conf);
+    var removed = store[conf.list].filter(function (x) { return x.id === f.id; })[0];
+    var linked = false;
+    if (f.kind === 'saving' && removed && removed.targetAssetId) {
+      if (shiftAsset(removed.targetAssetId, -(Number(removed.amount) || 0))) linked = true;
+    }
     store[conf.list] = store[conf.list].filter(function (x) { return x.id !== f.id; });
     touch(); save(); paint(); closeSheet();
-    toast('삭제했어요');
+    toast(linked ? '삭제했어요 · 자산 잔액도 되돌렸어요' : '삭제했어요');
   }
 
   /* ── 인증 ─────────────────────────────────────────────────────────────── */
@@ -1356,7 +1354,7 @@
           var d = snap.data();
           var remote = null;
           try { remote = JSON.parse(d.payload); } catch (e) { remote = null; }
-          if (remote && remote.months && (state.meta.sample || (d.updatedAt || 0) > (state.meta.updatedAt || 0))) {
+          if (remote && remote.months && (!state.meta.updatedAt || state.meta.sample || (d.updatedAt || 0) > (state.meta.updatedAt || 0))) {
             state = normalize(remote);
             state.meta.updatedAt = d.updatedAt || Date.now();
             saveLocal();
@@ -1408,7 +1406,8 @@
     push: function (immediate) {
       var self = this;
       if (!self.ref || !self.user) return Promise.resolve();
-      if (state.meta.sample) return Promise.resolve();   // 예시 데이터는 공유 가계부를 덮지 않는다
+      /* 손대지 않은 빈 가계부(updatedAt 0)·예전 예시 데이터는 공유 가계부를 덮지 않는다 */
+      if (state.meta.sample || !state.meta.updatedAt) return Promise.resolve();
       clearTimeout(self.timer);
       var run = async function () {
         if (!self.ref || !self.user) return;
@@ -1512,7 +1511,7 @@
     el.hdr = $('#hdr'); el.view = $('#view'); el.tabbar = $('#tabbar');
     el.sheetRoot = $('#sheetRoot'); el.sheet = $('#sheet'); el.toast = $('#toast');
 
-    state = loadState() || seedState();
+    state = loadState() || emptyState();
     if (!state.months[todayKey()]) ensureMonth(todayKey());
     ui.month = todayKey();
     ui.tab = 'home';

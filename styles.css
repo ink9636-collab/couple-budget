@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SSpay — v1.1.1
+   SSpay — v1.1.2
    Plab(fitlog v5) 디자인 시스템: 순백 카드 · 미색 바탕 · 1px 헤어라인 ·
    딥 네이비/블랙 · 라임 포인트 · Pretendard Variable
    ========================================================================== */
@@ -294,16 +294,6 @@ h1,h2,h3,p{margin:0}
 .cat .bar{margin-top:7px;height:4px}
 .cat .bar i{background:var(--lime-chip)}
 
-/* ── 데모 배너 ───────────────────────────────────────────────────────────── */
-.demo{
-  display:flex;align-items:center;gap:8px;
-  margin:6px 0 0;padding:10px 12px;border-radius:13px;
-  background:var(--lime-soft);border:1px solid #DFF3CC;
-  font-size:11.5px;font-weight:600;color:var(--lime-ink);line-height:1.4;
-}
-.demo svg{flex:none;width:15px;height:15px}
-.demo button{margin-left:auto;flex:none;font-size:11.5px;font-weight:800;color:var(--lime-ink);text-decoration:underline;text-underline-offset:2px}
-
 /* ── 버튼 ───────────────────────────────────────────────────────────────── */
 .btn{
   display:inline-flex;align-items:center;justify-content:center;gap:7px;
@@ -495,6 +485,25 @@ textarea.inp{height:auto;min-height:76px;padding:13px 14px;line-height:1.5;resiz
 .toast.top{bottom:auto;top:calc(14px + var(--sat));transform:translate(-50%,-8px)}
 .toast.top.on{transform:translate(-50%,0)}
 
+/* v1.1.2 · 투자금·수익률 */
+.row .inv{
+  display:block;margin-top:3px;
+  font-size:11.5px;font-weight:700;letter-spacing:-.01em;color:var(--muted);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.row .s > .tag.linktag{display:inline-block;max-width:116px;overflow:hidden;text-overflow:ellipsis;line-height:17px}
+.row .inv.up{color:var(--lime-ink)}
+.row .inv.down{color:var(--info)}
+.invnw{margin-top:2px}
+.invnw .nwrow.sum{margin-top:2px;padding-top:12px;border-top:1px solid var(--line)}
+.invnw .nwrow.sum span{color:var(--txt-2);font-weight:800}
+.invnw .nwrow.sum b{font-size:14.5px;letter-spacing:-.03em}
+.invnw .nwrow.sum b em{font-style:normal;font-size:11.5px;font-weight:750;margin-left:5px;letter-spacing:-.01em}
+.nwrow b.up,.invnw .nwrow.sum b.up{color:var(--lime-ink)}
+.nwrow b.down,.invnw .nwrow.sum b.down{color:var(--info)}
+.nwrow b.flat,.invnw .nwrow.sum b.flat{color:var(--txt-2)}
+
 /* 좁은 화면(320~360) 보정 */
 @media (max-width:360px){
   .hero-amt b{font-size:28px}
@@ -519,6 +528,7 @@ textarea.inp{height:auto;min-height:76px;padding:13px 14px;line-height:1.5;resiz
 /* ══════════════════════════════════════════════════════════════════
    v1.1.0 · 분석 탭 (KPI · SVG 차트 · 구성 비율) · 생활비 안내 문구
    v1.1.1 · 고정비 납부 체크·진행률 제거 · 항목 세부 내역 한 줄
+   v1.1.2 · 투자금(principal)·수익률(%) · 분석 탭 투자 수익 요약
    ══════════════════════════════════════════════════════════════════ */
 .note{margin:9px 2px 0;font-size:11.5px;font-weight:550;color:var(--muted);line-height:1.55;letter-spacing:-.01em}
 .note b{font-weight:800;color:var(--txt-2)}
